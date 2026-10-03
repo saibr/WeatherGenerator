@@ -1,0 +1,19 @@
+# Diagnostic: run a trained forecasting checkpoint WITHOUT the forecast engine.
+# fe_num_blocks: 0 makes the model use IdentityEngine, so the path is encoder -> decoder.
+# The fe_blocks weights in the checkpoint are ignored ("Unused keys" warning is expected).
+# Target = source time window (offset 0, num_steps 0), i.e. a reconstruction.
+#
+# Caveat: the decoder of a forecasting run was only trained on forecast-engine outputs,
+# so a bad result here does not by itself prove the decoder is broken.
+
+fe_num_blocks: 0
+
+test_config:
+  start_date: 2023-10-01T00:00
+  output:
+    num_samples: 20
+  samples_per_mini_epoch: 20
+  forecast:
+    time_step: 00:00:00
+    offset: 0
+    num_steps: 0
