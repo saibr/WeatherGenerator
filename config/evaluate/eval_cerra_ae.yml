@@ -40,14 +40,39 @@ default_streams:
       
 run_ids :
 
-      rn9cpynf:
-          label: "CERRA 1024_4_4 - old AdaLN - Autoencoder"
-          color: "tab:pink"
-          rank: "all"
-      kabziw15:
-          label: "CERRA 1024_4_8 - old AdaLN - Autoencoder"
+      # rn9cpynf:
+      #     label: "CERRA 1024_4_4 - old AdaLN - Autoencoder"
+      #     color: "tab:pink"
+      #     rank: "all"
+      # kabziw15:
+      #     label: "CERRA 1024_4_8 - old AdaLN - Autoencoder"
+      #     color: "tab:red"
+      #     rank: "all"
+      # c69dv8ja:
+      #     label: "CERRA 1024_4_4 - old AdaLN - no noise"
+      #     color: "tab:red"
+      #     rank: "all"
+      # xfvycf94:
+      #     label: "CERRA 1024_4_4 - old AdaLN - trained with fe, eval without fe"
+      #     color: "tab:red"
+      #     rank: "all"
+      # p8supih9:
+      #     label: "CERRA 1024_4_4 - old AdaLN - Identity check - fe_num_blocks=16, but no forecasting steps"
+      #     color: "tab:red"
+      #     rank: "all"
+      db0796a9:
+          label: "db0796a9"
           color: "tab:red"
           rank: "all"
+      v84upe69:
+          label: "v84upe69"
+          color: "tab:red"
+          rank: "all"
+
+
+      
+      
+      
 
 
 
