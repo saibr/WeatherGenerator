@@ -23,7 +23,7 @@ evaluation:
   
 default_streams:
   CERRA:
-    channels: ['10si', 'r_850']
+    channels: ['10si', 'r_850'] #['2t', '10si', 'r_850', 't_850', 'u_850', 'v_850', 'z_850'] #['10si', 'r_850']
     evaluation:
       forecast_step: "all"
       sample: "all"
@@ -60,14 +60,125 @@ run_ids :
       #     label: "CERRA 1024_4_4 - old AdaLN - Identity check - fe_num_blocks=16, but no forecasting steps"
       #     color: "tab:red"
       #     rank: "all"
-      db0796a9:
-          label: "db0796a9"
+      # db0796a9:
+      #     label: "db0796a9"
+      #     color: "tab:red"
+      #     rank: "all"
+      # v84upe69:
+      #     label: "v84upe69"
+      #     color: "tab:red"
+      #     rank: "all"
+      # hhh2vxqt:
+      #     label: "hhh2vxqt"
+      #     color: "tab:red"
+      #     rank: "all"
+      # a5f1kcur:
+      #     label: "a5f1kcur"
+      #     color: "tab:red"
+      #     rank: "all"
+      # j1cpwau7:
+      #     label: "j1cpwau7"
+      #     color: "tab:red"
+      #     rank: "all"
+      # bjbl35q9:
+      #     label: "bjbl35q9"
+      #     color: "tab:red"
+      #     rank: "all"
+      # egbf4kmo:
+      #     label: "egbf4kmo"
+      #     color: "tab:red"
+      #     rank: "all"
+      # inqcp4ub:
+      #     label: "inqcp4ub"
+      #     color: "tab:red"
+      #     rank: "all"
+      # ytr2o3n1:
+      #     label: "ytr2o3n1"
+      #     color: "tab:red"
+      #     rank: "all"
+      # pjk23ygo:
+      #     label: "pjk23ygo"
+      #     color: "tab:red"
+      #     rank: "all"
+      # qn99ebjr:
+      #     label: "qn99ebjr "
+      #     color: "tab:red"
+      #     rank: "all"
+      # ohuqh6ko:
+      #     label: "ohuqh6ko"
+      #     color: "tab:red"
+      #     rank: "all"
+      # sqdtmwiz:
+      #     label: "sqdtmwiz"
+      #     color: "tab:red"
+      #     rank: "all"
+      # vk3d5si0:
+      #     label: "vk3d5si0"
+      #     color: "tab:red"
+      #     rank: "all"
+      # d0g087qb:
+      #     label: "d0g087qb"
+      #     color: "tab:red"
+      #     rank: "all"
+      # dggll6dk:
+      #     label: "dggll6dk"
+      #     color: "tab:red"
+      #     rank: "all"
+      # fi3ruq8a:
+      #     label: "fi3ruq8a"
+      #     color: "tab:red"
+      #     rank: "all"
+      po0qhkvc:
+          label: "po0qhkvc"
           color: "tab:red"
           rank: "all"
-      v84upe69:
-          label: "v84upe69"
+      me4gs51x:
+          label: "me4gs51x"
           color: "tab:red"
           rank: "all"
+      cwm064bb:
+          label: "cwm064bb"
+          color: "tab:red"
+          rank: "all"
+      hty0nkat:
+          label: "hty0nkat"
+          color: "tab:red"
+          rank: "all"
+      jc0inmv5:
+          label: "jc0inmv5"
+          color: "tab:red"
+          rank: "all"
+      dh3utxro:
+          label: "dh3utxro"
+          color: "tab:red"
+          rank: "all"
+      uxdpv64x:
+          label: "uxdpv64x"
+          color: "tab:red"
+          rank: "all"
+      jzc42ycn:
+          label: "jzc42ycn"
+          color: "tab:red"
+          rank: "all"
+      jgqq009z:
+          label: "jgqq009z"
+          color: "tab:red"
+          rank: "all"
+      oofjksve:
+          label: "oofjksve"
+          color: "tab:red"
+          rank: "all"
+      rjbwe9gi:
+          label: "rjbwe9gi"
+          color: "tab:red"
+          rank: "all"
+      ajnmj8im:
+          label: "ajnmj8im"
+          color: "tab:red"
+          rank: "all"
+
+      
+      
 
 
       

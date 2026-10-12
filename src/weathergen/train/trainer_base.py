@@ -14,6 +14,7 @@ import os
 import torch
 import torch.distributed as dist
 import torch.multiprocessing
+from omegaconf import OmegaConf
 
 from weathergen.common.config import Config
 from weathergen.train.utils import str_to_tensor, tensor_to_str
@@ -127,14 +128,13 @@ class TrainerBase:
                 cf.general.run_id = tensor_to_str(run_id_int)
             print(f"rank: {rank} has run_id: {cf.general.run_id}")
 
-            # communicate data_loader_rng_seed
-            if hasattr(cf, "data_loader_rng_seed"):
-                if cf.data_loader_rng_seed is not None:
-                    l_seed = torch.tensor(
-                        [cf.data_loader_rng_seed if rank == 0 else 0], dtype=torch.int32
-                    ).cuda()
-                    dist.all_reduce(l_seed, op=torch.distributed.ReduceOp.SUM)
-                    cf.data_loader_rng_seed = l_seed.item()
+            # communicate rng_seed so that all ranks share rank 0's seed
+            if not OmegaConf.is_missing(cf.data_loading, "rng_seed"):
+                l_seed = torch.tensor(
+                    [cf.data_loading.rng_seed if rank == 0 else 0], dtype=torch.int64
+                ).to(device)
+                dist.all_reduce(l_seed, op=torch.distributed.ReduceOp.SUM)
+                cf.data_loading.rng_seed = l_seed.item()
 
         cf.world_size = world_size
         cf.rank = rank

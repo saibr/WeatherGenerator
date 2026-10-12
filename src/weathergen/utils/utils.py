@@ -8,9 +8,19 @@
 # nor does it submit to any jurisdiction.
 
 
+import random
+
+import numpy as np
 import torch
 
 from weathergen.train.utils import TRAIN, Stage
+
+
+def set_seed(seed: int) -> None:
+    """Seed python, numpy and torch (CPU and all CUDA devices) global RNGs."""
+    random.seed(seed)
+    np.random.seed(seed % 2**32)
+    torch.manual_seed(seed)
 
 
 def get_dtype(value: str) -> torch.dtype:

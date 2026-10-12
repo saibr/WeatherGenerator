@@ -1,0 +1,10 @@
+test_config:
+  start_date: 2023-10-01T00:00
+  output:
+    num_samples: 60
+  samples_per_mini_epoch: 60
+  # 3h forecast, one step (same as training of config_forecasting_cerra_ws_*.yml)
+  forecast:
+    time_step: 03:00:00
+    offset: 1
+    num_steps: 1

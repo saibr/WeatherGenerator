@@ -50,7 +50,7 @@ from weathergen.train.utils import (
 from weathergen.utils.distributed import is_root
 from weathergen.utils.performance import NullThroughputTracker, ThroughputTracker, nvtx_range
 from weathergen.utils.train_logger import TrainLogger, prepare_losses_for_logging
-from weathergen.utils.utils import get_dtype
+from weathergen.utils.utils import get_dtype, set_seed
 from weathergen.utils.validation_io import write_output
 
 logger = logging.getLogger(__name__)
@@ -195,6 +195,8 @@ class Trainer(TrainerBase):
         self.init(cf, devices)
 
         cf = self.cf
+        if not OmegaConf.is_missing(cf.data_loading, "rng_seed"):
+            set_seed(cf.data_loading.rng_seed)
         device_type = torch.accelerator.current_accelerator()
         self.device = torch.device(f"{device_type}:{cf.local_rank}")
         self.ema_model = None
@@ -256,6 +258,8 @@ class Trainer(TrainerBase):
         # general initalization
         self.init(cf, devices)
         cf = self.cf
+        # identical seed on all ranks for model init (FSDP shards are initialised per rank)
+        set_seed(cf.data_loading.rng_seed)
 
         device_type = torch.accelerator.current_accelerator()
         self.device = torch.device(f"{device_type}:{cf.local_rank}")
@@ -314,6 +318,9 @@ class Trainer(TrainerBase):
                 rampup_ratio=validate_with_ema_cfg.get("ema_ramp_up_ratio", 0.09),
                 is_model_sharded=(cf.with_ddp and cf.with_fsdp),
             )
+
+        # per-rank seed for the training phase so that dropout/noise differ across ranks
+        set_seed(cf.data_loading.rng_seed + cf.rank)
 
         # get target_aux calculators for different loss terms
         self.target_and_aux_calculators = self.get_target_aux_calculators(self.training_cfg)
