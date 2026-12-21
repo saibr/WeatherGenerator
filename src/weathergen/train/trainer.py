@@ -60,7 +60,7 @@ from weathergen.utils.train_logger import (
     TrainLogger,
     prepare_losses_for_logging,
 )
-from weathergen.utils.utils import get_dtype
+from weathergen.utils.utils import get_dtype, set_seed
 from weathergen.utils.validation_io import write_output
 
 logger = logging.getLogger(__name__)
@@ -359,6 +359,8 @@ class Trainer(TrainerBase):
         self.init(cf, devices)
 
         cf = self.cf
+        # same seed on all ranks for model init
+        set_seed(cf.data_loading.rng_seed)
         device_type = torch.accelerator.current_accelerator()
         self.device = torch.device(f"{device_type}:{cf.local_rank}")
         self.ema_model = None
@@ -402,6 +404,9 @@ class Trainer(TrainerBase):
         # get target_aux calculators for different loss terms
         self.target_and_aux_calculators_val = self.get_target_aux_calculators(self.test_cfg)
 
+        # different random numbers per rank, e.g. for diffusion noise
+        set_seed(cf.data_loading.rng_seed, cf.rank)
+
         self.loss_calculator_val = LossCalculator(cf, self.test_cfg, VAL, device=self.devices[0])
 
         if is_root():
@@ -422,6 +427,8 @@ class Trainer(TrainerBase):
         # general initalization
         self.init(cf, devices)
         cf = self.cf
+        # same seed on all ranks for model init (random init of FSDP shards relies on it)
+        set_seed(cf.data_loading.rng_seed)
 
         device_type = torch.accelerator.current_accelerator()
         self.device = torch.device(f"{device_type}:{cf.local_rank}")
@@ -491,6 +498,9 @@ class Trainer(TrainerBase):
         # Restore EMA teacher weights when continuing from a checkpoint
         if run_id_contd is not None:
             self._load_ema_teacher_state(run_id_contd, mini_epoch_contd)
+
+        # different random numbers (dropout, noise) per rank and when continuing a run
+        set_seed(cf.data_loading.rng_seed, cf.rank, cf.general.istep)
 
         # if with_fsdp then parameter count is unreliable
         if is_root():

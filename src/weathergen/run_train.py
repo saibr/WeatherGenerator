@@ -170,7 +170,9 @@ def run_train(args):
         args.private_config, None, None, args.base_config, *args.config, cli_overwrite
     )
     cf = config.set_run_id(cf, args.run_id, False)
-    cf.data_loading.rng_seed = int(time.time())
+    # keep a user-provided seed (config or --options data_loading.rng_seed=42), else pick one
+    if cf.data_loading.get("rng_seed") is None:
+        cf.data_loading.rng_seed = int(time.time())
     cf.stage = args.stage
     mp_method = cf.general.get("multiprocessing_method", "fork")
     devices = Trainer.init_torch(multiprocessing_method=mp_method)

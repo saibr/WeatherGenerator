@@ -8,9 +8,25 @@
 # nor does it submit to any jurisdiction.
 
 
+import random
+
+import numpy as np
 import torch
 
 from weathergen.train.utils import TRAIN, Stage
+
+
+def set_seed(*entropy: int) -> None:
+    """
+    Seed the global RNGs of python, numpy and torch (CPU and all CUDA devices).
+
+    Several values (e.g. seed, rank, step) can be passed; every combination gives an
+    independent random stream.
+    """
+    seed = int(np.random.SeedSequence([int(e) for e in entropy]).generate_state(1)[0])
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
 
 
 def get_dtype(value: str) -> torch.dtype:

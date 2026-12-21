@@ -127,14 +127,13 @@ class TrainerBase:
                 cf.general.run_id = tensor_to_str(run_id_int)
             print(f"rank: {rank} has run_id: {cf.general.run_id}")
 
-            # communicate data_loader_rng_seed
-            if hasattr(cf, "data_loader_rng_seed"):
-                if cf.data_loader_rng_seed is not None:
-                    l_seed = torch.tensor(
-                        [cf.data_loader_rng_seed if rank == 0 else 0], dtype=torch.int32
-                    ).cuda()
-                    dist.all_reduce(l_seed, op=torch.distributed.ReduceOp.SUM)
-                    cf.data_loader_rng_seed = l_seed.item()
+            # communicate rng_seed so that all ranks use the one of rank 0
+            if cf.data_loading.get("rng_seed") is not None:
+                seed = torch.tensor(
+                    [cf.data_loading.rng_seed if rank == 0 else 0], dtype=torch.int64
+                ).to(device)
+                dist.all_reduce(seed, op=torch.distributed.ReduceOp.SUM)
+                cf.data_loading.rng_seed = seed.item()
 
         cf.world_size = world_size
         cf.rank = rank

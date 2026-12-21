@@ -193,6 +193,14 @@ def _read_sample(
                 source_interval_attr = group.attrs.get("source_interval")
                 if source_interval_attr:
                     source_interval = dict(source_interval_attr)
+                    # The attr holds the source window [start, end), but "end" is used as init
+                    # time, i.e. as the last source timestamp (as in the branch above). For
+                    # gridded streams with one timestamp per window (e.g. 6-hourly CERRA with
+                    # a 6 h window) the data is at the window start; "end" would give lead
+                    # times that are one window too short. Streams with several timestamps
+                    # per window keep the window end.
+                    if is_gridded and len(np.unique(ds[f"{base}/prediction/times"])) == 1:
+                        source_interval["end"] = source_interval["start"]
                     break
             if source_interval:
                 break

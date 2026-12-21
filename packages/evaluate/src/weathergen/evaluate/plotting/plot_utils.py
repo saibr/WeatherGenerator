@@ -10,6 +10,7 @@
 import datetime
 import logging
 import re
+from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from enum import Enum
 
@@ -845,16 +846,23 @@ def psd_plot_metric_region(
     scores_dict: dict,
     plotter: object,
 ) -> None:
-    """Create PSD plots for all streams and channels for a given metric and region.
+    """Create one PSD plot per channel and forecast step, overlaying all runs and streams.
 
     PSD curves (frequencies, target PSD, prediction PSD) are stored in
-    ``score.attrs`` by ``Scores.calc_psd`` and read back here.
+    ``score.attrs`` by ``Scores.calc_psd`` and read back here. Runs are told apart by color
+    (the run's configured ``color``, if any) and streams by line style.
     """
-    streams_set = collect_streams(runs)
+    streams = collect_streams(runs)
     channels_set = collect_channels(scores_dict, metric, region, runs)
+    line_styles = ["-", "--", "-.", ":"]
+    run_colors = {
+        run_id: run.get("color") or f"C{i % 10}" for i, (run_id, run) in enumerate(runs.items())
+    }
 
-    for stream in streams_set:
-        for ch in channels_set:
+    for ch in channels_set:
+        # fstep -> one (run_id, stream, psd dataset) per curve
+        curves: dict[int, list[tuple[str, str, dict]]] = defaultdict(list)
+        for stream in streams:
             for run_id, data in scores_dict[metric][region].get(stream, {}).items():
                 if ch not in np.atleast_1d(data.channel.values):
                     continue
@@ -868,26 +876,34 @@ def psd_plot_metric_region(
                     _logger.warning(f"PSD attrs missing for {run_id}/{stream}/{ch}. Skipping.")
                     continue
 
-                label = runs[run_id].get("label", run_id)
-
                 for fstep in attr_fsteps:
-                    psd_datasets = _extract_psd_attrs(data_ch, fstep, ch)
-                    if psd_datasets is None:
-                        continue
+                    for ds in _extract_psd_attrs(data_ch, fstep, ch) or []:
+                        curves[fstep].append((run_id, stream, ds))
 
-                    method_tag = psd_datasets[0].get("psd_method", "sht")
-                    name = create_filename(
-                        prefix=[metric, method_tag, region],
-                        middle=[run_id],
-                        suffix=[stream, ch, f"fstep{fstep}"],
-                    )
-                    plotter.psd_plot(
-                        psd_datasets,
-                        [label],
-                        tag=name,
-                        variable=ch,
-                        forecast_step=str(fstep),
-                    )
+        for fstep, fstep_curves in sorted(curves.items()):
+            used_streams = sorted({stream for _, stream, _ in fstep_curves})
+            labels = []
+            for run_id, stream, _ in fstep_curves:
+                label = str(runs[run_id].get("label", run_id))
+                labels.append(f"{label} ({stream})" if len(used_streams) > 1 else label)
+
+            name = create_filename(
+                prefix=[metric, fstep_curves[0][2].get("psd_method", "sht"), region],
+                middle=sorted({run_id for run_id, _, _ in fstep_curves}) + used_streams,
+                suffix=[ch, f"fstep{fstep}"],
+            )
+            plotter.psd_plot(
+                [ds for _, _, ds in fstep_curves],
+                labels,
+                colors=[run_colors[run_id] for run_id, _, _ in fstep_curves],
+                linestyles=[
+                    line_styles[used_streams.index(stream) % len(line_styles)]
+                    for _, stream, _ in fstep_curves
+                ],
+                tag=name,
+                variable=ch,
+                forecast_step=str(fstep),
+            )
     _logger.info(f"PSD plots saved successfully into: {plotter.out_plot_dir_psd}")
 
 

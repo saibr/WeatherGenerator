@@ -18,6 +18,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import seaborn as sns
 import xarray as xr
+from numpy.typing import NDArray
 
 from weathergen.evaluate.plotting.plot_utils import (
     align_labels,
@@ -738,6 +739,8 @@ class LinePlots:
         self,
         psd_datasets: list[dict],
         labels: list[str],
+        colors: list[str] | None = None,
+        linestyles: list[str] | None = None,
         tag: str = "",
         variable: str = "",
         forecast_step: str = "",
@@ -754,15 +757,28 @@ class LinePlots:
             ``Scores.calc_psd`` in ``.attrs``.
         labels : list[str]
             Human-readable label for each run.
+        colors, linestyles : list[str], optional
+            Matplotlib color and line style of each entry of ``psd_datasets``. Defaults to the
+            tab10 color cycle and solid lines.
         tag : str
             Filename tag.
         """
         out_dir = Path(self.out_plot_dir_psd)
         out_dir.mkdir(parents=True, exist_ok=True)
 
-        # Use the target from the first run as reference
-        freq = np.asarray(psd_datasets[0]["frequencies"])
-        tar_psd = np.asarray(psd_datasets[0]["psd_target"])
+        colors = colors or [f"C{i % 10}" for i in range(len(psd_datasets))]
+        linestyles = linestyles or ["-"] * len(psd_datasets)
+
+        # Streams (or runs with other samples) can have different targets: draw each distinct
+        # target once
+        targets: list[tuple[NDArray, NDArray, str, str]] = []
+        for ds, label, ls in zip(psd_datasets, labels, linestyles, strict=True):
+            freq, tar_psd = np.asarray(ds["frequencies"]), np.asarray(ds["psd_target"])
+            if not any(
+                tar_psd.shape == t.shape and np.allclose(tar_psd, t, atol=0.0, equal_nan=True)
+                for _, t, _, _ in targets
+            ):
+                targets.append((freq, tar_psd, label, ls))
 
         fig, (ax_spec, ax_ratio) = plt.subplots(
             2,
@@ -772,14 +788,15 @@ class LinePlots:
         )
 
         # Upper panel: log-log spectra
-        ax_spec.loglog(freq, tar_psd, color="black", lw=1.5, label="Target")
-        colors = plt.cm.tab10.colors
-        for i, (ds, label) in enumerate(zip(psd_datasets, labels, strict=False)):
-            c = colors[i % len(colors)]
+        for freq, tar_psd, label, ls in targets:
+            tar_label = "Target" if len(targets) == 1 else f"Target of {label}"
+            ax_spec.loglog(freq, tar_psd, color="black", ls=ls, lw=1.5, label=tar_label)
+        for ds, label, c, ls in zip(psd_datasets, labels, colors, linestyles, strict=True):
             ax_spec.loglog(
                 np.asarray(ds["frequencies"]),
                 np.asarray(ds["psd_prediction"]),
                 color=c,
+                ls=ls,
                 lw=1.5,
                 label=label,
             )
@@ -794,13 +811,13 @@ class LinePlots:
         ax_spec.legend(frameon=False, fontsize="x-small")
         ax_spec.grid(True, which="both", ls="--", alpha=0.4)
 
-        # Lower panel: ratio (pred / target)
-        for i, (ds, label) in enumerate(zip(psd_datasets, labels, strict=False)):
-            c = colors[i % len(colors)]
+        # Lower panel: ratio (pred / target), each prediction against its own target
+        for ds, label, c, ls in zip(psd_datasets, labels, colors, linestyles, strict=True):
+            freq, tar_psd = np.asarray(ds["frequencies"]), np.asarray(ds["psd_target"])
             pred = np.asarray(ds["psd_prediction"])
             with np.errstate(divide="ignore", invalid="ignore"):
                 ratio = np.where(tar_psd > 0, pred / tar_psd, np.nan)
-            ax_ratio.semilogx(freq, ratio, color=c, lw=1.2, label=label)
+            ax_ratio.semilogx(freq, ratio, color=c, ls=ls, lw=1.2, label=label)
         ax_ratio.axhline(1.0, ls="--", color="gray", lw=0.8)
         ax_ratio.set_ylabel("Pred / Target")
         ax_ratio.set_xlabel("Frequency (1/deg)")
