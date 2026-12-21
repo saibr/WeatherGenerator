@@ -1,0 +1,68 @@
+global_plotting_options:
+ regions: ["cerra"]
+ image_format : "png"
+ dpi_val : 500
+ fps: 2
+
+# Overfit test (2-var AE, 32 epochs, trained and evaluated on 2022-10-01 .. 2022-10-08, 48 samples):
+# effect of each fix (stages 1-4), combined plots from the saved scores (type: json, no recomputation).
+# PSD at 0.05 deg (CERRA native ~5.5 km).
+evaluation:
+  metrics  :
+    - rmse
+    - psd:
+        psd_method: "fft"
+        psd_regrid_resolution: 0.05
+        lat_range: [20, 76]
+  regions: ["cerra"]
+  summary_plots : true
+  ratio_plots : true
+  heat_maps : false
+  summary_dir: "/e/project1/weatherai/ibrahimi1/WeatherGenerator/plots/KNMI/eval_cerra_overfit_fixes_combined"
+  plot_ensemble: false #supported: false, "std", "minmax", "members"
+  plot_score_maps: false #plot scores on a 2D maps. it slows down score computation
+  print_summary: false #print out score values on screen. it can be verbose
+  log_scale: false
+  add_grid: false
+  score_cards: false
+  bar_plots: false
+  num_processes: "auto"  #options: int, "auto", 0 means no parallelism (default)
+
+default_streams:
+  CERRA:
+    channels: ['10si','r_850']
+    evaluation:
+      forecast_step: "all"
+      sample: "all"
+      ensemble: "all"
+    plotting:
+      sample: [1]
+      forecast_step: "all"
+      ensemble: "mean"
+      plot_maps: true
+      plot_bias: true
+      plot_target: true
+      plot_histograms: true
+      plot_animations: false
+
+run_ids :
+      lc7sdrtk:
+          type: "json"
+          label: "Overfit 2vars AE 32ep - 1. EMA bug (original setup)"
+          color: "#999999"
+          rank: "all"
+      zke5o7pq:
+          type: "json"
+          label: "Overfit 2vars AE 32ep - 2. EMA off"
+          color: "#E67E22"
+          rank: "all"
+      xauqe8aj:
+          type: "json"
+          label: "Overfit 2vars AE 32ep - 3. EMA off + all dropout 0"
+          color: "#2471A3"
+          rank: "all"
+      ppkrqdbu:
+          type: "json"
+          label: "Overfit 2vars AE 32ep - 4. EMA off + all dropout 0 + all targets"
+          color: "#1E8449"
+          rank: "all"

@@ -1,0 +1,93 @@
+global_plotting_options:
+ regions: ["cerra"]
+ image_format : "png"
+ dpi_val : 500
+ fps: 2
+
+# PSD on CERRA's native Lambert grid with a 2-D DCT (psd_method: dct), compatible with
+# DCTPowerSpectrum of bris-inference. Same runs and settings as eval_cerra_psd_native_fp32.yml.
+evaluation:
+  metrics  :
+    - psd:
+        psd_method: "dct"              # 2-D DCT on CERRA's own grid, no regridding (as bris)
+        psd_native_shape: [869, 869]   # CERRA with trim_edge: 100
+        psd_grid_spacing_km: 5.5       # or psd_proj4_str to derive it from the coordinates
+        # options that deviate from bris (defaults shown):
+        # psd_bin_edges: "bris"        # "rings": bins one mode step wide, robust to rounding
+        # psd_remove_mean: false
+        # psd_bins_to_nyquist: false
+        # psd_bin_stat: "mean"         # "sum": energy spectrum, adds up to the variance
+  regions: ["cerra"]
+  summary_plots : true
+  ratio_plots : true
+  heat_maps : false
+  summary_dir: "/e/project1/weatherai/ibrahimi1/WeatherGenerator/plots/KNMI/eval_cerra_psd_dct_forecasting"
+  plot_ensemble: false #supported: false, "std", "minmax", "members"
+  plot_score_maps: false #plot scores on a 2D maps. it slows down score computation
+  print_summary: false #print out score values on screen. it can be verbose
+  log_scale: false
+  add_grid: false
+  score_cards: false
+  bar_plots: false
+  num_processes: "auto"  #options: int, "auto", 0 means no parallelism (default)
+
+default_streams:
+  CERRA:
+    channels: ['10si','r_850']
+    evaluation:
+      forecast_step: "all"
+      sample: "all"
+      ensemble: "all"
+    plotting:
+      sample: [1]
+      forecast_step: "all"
+      ensemble: "mean"
+      plot_maps: false
+      plot_bias: true
+      plot_target: true
+      plot_histograms: false
+      plot_animations: false
+
+run_ids :
+      # it89ygd6:
+      #     type: "json"
+      #     label: "2vars AE 64ep - F1, hp5, decoder bf16"
+      #     color: "#800020"
+      #     rank: "all"
+      # w3kx33v9:
+      #     label: "2vars AE 64ep - F1, hp5, decoder fp32 (same weights)"
+      #     color: "#2471A3"
+      #     rank: "all"
+      sdq96o9o:
+          label: "wq64bye1:AE 64ep+FC 64ep - frozen AE"
+          color: "tab:orange"
+          rank: "all"
+      xzx12v3i:
+          label: "wv8scu1o:AE 64ep+FC 64ep - frozen AE - no LN"
+          color: "tab:green"
+          rank: "all"
+      vqgo59sm:
+          label: "uc1fv1lk:AE 64ep+FC 64ep-train all-LN[7]-no noise"
+          color: "tab:pink"
+          rank: "all"
+      mm04jvuj:
+          label: "l5e0vxbg:AE 64ep+FC 64ep-frozen AE-no LN-no noise"
+          color: "tab:red"
+          rank: "all"
+      jxecguw6:
+          label: "el0e964z:AE 64ep+FC 64ep-train all"
+          color: "tab:blue"
+          rank: "all"
+      cga4476k:
+          label: "h6ve0hsh:AE 64ep+FC64ep-train all-no LN-no noise"
+          color: "tab:purple"
+          rank: "all"
+      cp50483d:
+          label: "f1iz67i5:AE 64ep+FC 32ep-frozen AE-no LN-no noise-FC 32ep-train all"
+          color: "tab:brown"
+          rank: "all"
+      uhk803q2:
+          label: "cidstbbh:AE 64ep+FC 32ep-frozen AE-no LN-noise 0.1 rms"
+          color: "tab:grey"
+          rank: "all"
+      

@@ -86,7 +86,8 @@ def init_model_and_shard(
                     reduce_dtype=torch.float32,
                 )
                 if cf.with_mixed_precision
-                else None
+                # fully_shard expects a policy object; the default one applies no casting (fp32)
+                else MixedPrecisionPolicy()
             ),
         }
         modules_to_shard = (
@@ -128,7 +129,8 @@ def init_model_and_shard(
                     reduce_dtype=torch.float32,
                 )
                 if cf.with_mixed_precision
-                else None
+                # fully_shard expects a policy object; the default one applies no casting (fp32)
+                else MixedPrecisionPolicy()
             ),
         }
 

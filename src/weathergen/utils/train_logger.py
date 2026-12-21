@@ -43,6 +43,8 @@ class Metrics:
     train: pl.DataFrame
     val: pl.DataFrame
     system: pl.DataFrame
+    # validation of the raw (non-EMA) model, only logged when validate_with_ema is enabled
+    val_raw: pl.DataFrame | None = None
 
     def by_mode(self, s: str) -> pl.DataFrame:
         match s:
@@ -50,10 +52,12 @@ class Metrics:
                 return self.train
             case "val":
                 return self.val
+            case "val_raw":
+                return self.val_raw if self.val_raw is not None else pl.DataFrame()
             case "system":
                 return self.system
             case _:
-                raise ValueError(f"Unknown mode {s}. Use 'train', 'val' or 'system'.")
+                raise ValueError(f"Unknown mode {s}. Use 'train', 'val', 'val_raw' or 'system'.")
 
 
 class TrainLogger:
@@ -166,7 +170,13 @@ class TrainLogger:
 
         metrics_val = read_metrics(cf, run_id, "val", cols2, cols2_patterns, result_dir_base)
 
-        return Metrics(run_id, "train", metrics_train, metrics_val, None)
+        # raw (non-EMA) validation, empty if the run did not use validate_with_ema
+        cols3 = [_weathergen_timestamp, "num_samples"]
+        metrics_val_raw = read_metrics(
+            cf, run_id, "val_raw", cols3, cols2_patterns, result_dir_base
+        )
+
+        return Metrics(run_id, "train", metrics_train, metrics_val, None, metrics_val_raw)
 
 
 def read_metrics(

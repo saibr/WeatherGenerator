@@ -167,6 +167,13 @@ def _read_sample(
                 source_interval_attr = group.attrs.get("source_interval")
                 if source_interval_attr:
                     source_interval = dict(source_interval_attr)
+                    # The attr holds the source WINDOW [start, end); its "end" lies one window
+                    # after the data. Use the window start as init time, consistent with the
+                    # branch above (last source timestamp): a 6 h window of a 6-hourly stream
+                    # (e.g. CERRA) holds one timestamp, at its start. With "end", target-only
+                    # reconstructions got lead_time -6 h and forecasts 0/+6 h instead of +6/+12 h.
+                    # NB: only exact for streams with one timestamp per source window.
+                    source_interval["end"] = source_interval["start"]
                     break
             if source_interval:
                 break

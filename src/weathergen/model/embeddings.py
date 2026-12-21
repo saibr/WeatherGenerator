@@ -32,6 +32,7 @@ class StreamEmbedTransformer(torch.nn.Module):
         norm_type="LayerNorm",
         unembed_mode="full",
         stream_name="stream_embed",
+        dropout_final_rate=0.1,
     ):
         """Constructor
 
@@ -98,7 +99,7 @@ class StreamEmbedTransformer(torch.nn.Module):
         else:
             raise ValueError(f"Unknown unembed mode: {unembed_mode}")
 
-        self.dropout_final = torch.nn.Dropout(0.1)
+        self.dropout_final = torch.nn.Dropout(dropout_final_rate)
 
     def forward(self, x_in):
         peh = positional_encoding_harmonic

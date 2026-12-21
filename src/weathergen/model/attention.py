@@ -23,6 +23,49 @@ Some blocks optionally apply 2D RoPE. When enabled, the caller must provide per-
 coordinates aligned with the token order (lat, lon in radians).
 """
 
+# flash-attn (v2) launches its kernels with the number of sequences on gridDim.y, which CUDA
+# caps at 65535. Exceeding it fails with "CUDA error: invalid configuration argument", e.g. for
+# per-cell attention at HEALPix level 7 (12 * 4**7 = 196608 cells).
+FLASH_ATTN_MAX_NUM_SEQS = 65535
+
+
+def flash_attn_varlen_chunked(
+    q, k, v, cu_seqlens_q, cu_seqlens_k, max_seqlen_q, max_seqlen_k, **kwargs
+):
+    """
+    Drop-in for flash_attn_varlen_func that splits the batch of sequences into chunks of at most
+    FLASH_ATTN_MAX_NUM_SEQS sequences. Expects cu_seqlens to start at 0 and end at the total
+    token count (as produced by cumsum over lens with a leading 0).
+    """
+    num_seqs = cu_seqlens_q.shape[0] - 1
+    if num_seqs <= FLASH_ATTN_MAX_NUM_SEQS:
+        return flash_attn_varlen_func(
+            q, k, v, cu_seqlens_q, cu_seqlens_k, max_seqlen_q, max_seqlen_k, **kwargs
+        )
+
+    starts = list(range(0, num_seqs, FLASH_ATTN_MAX_NUM_SEQS))
+    idxs = starts + [num_seqs]
+    # one host sync to get the token offsets of the chunk boundaries
+    offs_q = cu_seqlens_q[idxs].tolist()
+    offs_k = cu_seqlens_k[idxs].tolist()
+
+    outs = []
+    for i, s in enumerate(starts):
+        e = idxs[i + 1]
+        outs.append(
+            flash_attn_varlen_func(
+                q[offs_q[i] : offs_q[i + 1]],
+                k[offs_k[i] : offs_k[i + 1]],
+                v[offs_k[i] : offs_k[i + 1]],
+                cu_seqlens_q[s : e + 1] - cu_seqlens_q[s],
+                cu_seqlens_k[s : e + 1] - cu_seqlens_k[s],
+                max_seqlen_q,
+                max_seqlen_k,
+                **kwargs,
+            )
+        )
+    return torch.cat(outs, dim=0)
+
 
 class MultiSelfAttentionHeadVarlen(torch.nn.Module):
     def __init__(
@@ -94,7 +137,7 @@ class MultiSelfAttentionHeadVarlen(torch.nn.Module):
         s = [x.shape[0], self.num_heads, x.shape[-1] // self.num_heads]
         qs = self.lnorm_q(self.proj_heads_q(x).reshape(s)).to(self.dtype)
         ks = self.lnorm_k(self.proj_heads_k(x).reshape(s)).to(self.dtype)
-        vs = self.proj_heads_v(x).reshape(s)
+        vs = self.proj_heads_v(x).reshape(s).to(self.dtype)
 
         if self.with_2d_rope:
             if coords is None:
@@ -106,7 +149,7 @@ class MultiSelfAttentionHeadVarlen(torch.nn.Module):
 
         cum_x_lens = torch.cumsum(x_lens, 0, dtype=torch.int32)
         # ordering of tensors (seq, heads, embed) (which differs from torch's flash attention implt)
-        outs = flash_attn_varlen_func(
+        outs = flash_attn_varlen_chunked(
             qs,
             ks,
             vs,
@@ -118,7 +161,8 @@ class MultiSelfAttentionHeadVarlen(torch.nn.Module):
             dropout_p=dropout_rate,
         )
 
-        out = self.proj_out(outs.flatten(-2, -1))
+        # cast back so that proj_out also works without autocast (e.g. decoder_fp32)
+        out = self.proj_out(outs.flatten(-2, -1).to(x.dtype))
 
         if self.with_residual:
             out = out + x_in
@@ -378,7 +422,7 @@ class MultiCrossAttentionHeadVarlen(torch.nn.Module):
         qs = self.lnorm_q(self.proj_heads_q(x_q).reshape(s)).to(self.dtype)
         s = [x_kv.shape[0], self.num_heads, self.dim_head_proj]
         ks = self.lnorm_k(self.proj_heads_k(x_kv).reshape(s)).to(self.dtype)
-        vs = self.proj_heads_v(x_kv).reshape(s)
+        vs = self.proj_heads_v(x_kv).reshape(s).to(self.dtype)
 
         # set dropout rate according to training/eval mode as required by flash_attn
         dropout_rate = self.dropout_rate if self.training else 0.0
@@ -386,7 +430,7 @@ class MultiCrossAttentionHeadVarlen(torch.nn.Module):
         if x_kv_lens is not None:
             cum_x_q_lens = torch.cumsum(x_q_lens, 0, dtype=torch.int32)
             cum_x_kv_lens = torch.cumsum(x_kv_lens, 0, dtype=torch.int32)
-            outs = flash_attn_varlen_func(
+            outs = flash_attn_varlen_chunked(
                 qs,
                 ks,
                 vs,
@@ -400,7 +444,8 @@ class MultiCrossAttentionHeadVarlen(torch.nn.Module):
         else:
             assert False
 
-        outs = self.proj_out(outs.flatten(-2, -1))
+        # cast back so that proj_out also works without autocast (e.g. decoder_fp32)
+        outs = self.proj_out(outs.flatten(-2, -1).to(x_q.dtype))
         if self.with_residual:
             outs = x_q_in + outs
 
@@ -504,7 +549,7 @@ class MultiCrossAttentionHeadVarlenSlicedQ(torch.nn.Module):
         outs = []
         for _i, qs_i in enumerate(qs):
             outs += [
-                flash_attn_varlen_func(
+                flash_attn_varlen_chunked(
                     qs_i,
                     ks,
                     vs,

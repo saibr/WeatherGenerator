@@ -13,6 +13,7 @@ import json
 import logging
 
 import numpy as np
+import omegaconf as oc
 import xarray as xr
 from joblib import delayed
 
@@ -425,6 +426,9 @@ def store_metrics_for_region(
     _logger.debug(f"all_metric_attrs keys: {list(all_metric_attrs.keys())}")
 
     for metric, parameters in metrics.items():
+        # Convert OmegaConf containers (e.g. lat_range: [a, b]) to plain types for JSON dumps.
+        if isinstance(parameters, oc.DictConfig | oc.ListConfig):
+            parameters = oc.OmegaConf.to_container(parameters, resolve=True)
         metric_data = metric_stream.sel({"metric": metric}).assign_attrs(parameters)
 
         # Restore attrs from all fsteps, keyed by fstep so downstream code

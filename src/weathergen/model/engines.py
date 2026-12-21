@@ -29,7 +29,7 @@ from weathergen.model.embeddings import (
     StreamEmbedTransformer,
 )
 from weathergen.model.layers import MLP
-from weathergen.model.utils import ActivationFactory
+from weathergen.model.utils import ActivationFactory, get_rope_2d_flags
 from weathergen.utils.utils import get_dtype
 
 
@@ -68,6 +68,8 @@ class EmbeddingEngine(torch.nn.Module):
                     norm_type=self.cf.norm_type,
                     unembed_mode=self.cf.embed_unembed_mode,
                     stream_name=stream_name,
+                    # default 0.1 keeps the previous hard-coded final dropout
+                    dropout_final_rate=self.cf.get("embed_final_dropout_rate", 0.1),
                 )
             elif si["embed"]["net"] == "linear":
                 self.embeds[stream_name] = StreamEmbedLinear(
@@ -391,6 +393,7 @@ class QueryAggregationEngine(torch.nn.Module):
         self.num_healpix_cells = num_healpix_cells
 
         self.ae_aggregation_blocks = torch.nn.ModuleList()
+        self.with_2d_rope = get_rope_2d_flags(self.cf)[0]
 
         global_rate = int(1 / self.cf.ae_aggregation_att_dense_rate)
         for i in range(self.cf.ae_aggregation_num_blocks):
@@ -409,7 +412,7 @@ class QueryAggregationEngine(torch.nn.Module):
                         qk_norm_type=self.cf.get("qk_norm_type", self.cf.norm_type),
                         norm_eps=self.cf.norm_eps,
                         attention_dtype=get_dtype(self.cf.attention_dtype),
-                        with_2d_rope=self.cf.get("rope_2D", False),
+                        with_2d_rope=self.with_2d_rope,
                     )
                 )
             else:
@@ -443,6 +446,7 @@ class QueryAggregationEngine(torch.nn.Module):
             )
 
     def forward(self, tokens, batch_lens, use_reentrant, coords=None):
+        coords = coords if self.with_2d_rope else None
         for block in self.ae_aggregation_blocks:
             aux_info = None
             if isinstance(block, MultiSelfAttentionHeadVarlen):
@@ -467,6 +471,7 @@ class GlobalAssimilationEngine(torch.nn.Module):
         self.num_healpix_cells = num_healpix_cells
 
         self.ae_global_blocks = torch.nn.ModuleList()
+        self.with_2d_rope = get_rope_2d_flags(self.cf)[0]
 
         global_rate = int(1 / self.cf.ae_global_att_dense_rate)
         for i in range(self.cf.ae_global_num_blocks):
@@ -485,7 +490,7 @@ class GlobalAssimilationEngine(torch.nn.Module):
                         qk_norm_type=self.cf.get("qk_norm_type", self.cf.norm_type),
                         norm_eps=self.cf.norm_eps,
                         attention_dtype=get_dtype(self.cf.attention_dtype),
-                        with_2d_rope=self.cf.get("rope_2D", False),
+                        with_2d_rope=self.with_2d_rope,
                     )
                 )
             else:
@@ -502,7 +507,7 @@ class GlobalAssimilationEngine(torch.nn.Module):
                         qk_norm_type=self.cf.get("qk_norm_type", self.cf.norm_type),
                         norm_eps=self.cf.norm_eps,
                         attention_dtype=get_dtype(self.cf.attention_dtype),
-                        with_2d_rope=self.cf.get("rope_2D", False),
+                        with_2d_rope=self.with_2d_rope,
                     )
                 )
             # MLP block
@@ -522,11 +527,29 @@ class GlobalAssimilationEngine(torch.nn.Module):
                 torch.nn.LayerNorm(self.cf.ae_global_dim_embed, elementwise_affine=False)
             )
 
-    def forward(self, tokens, coords=None):
+        if self.cf.get("latent_active_cells_only", False):
+            # local block attention assumes the full, regularly ordered set of cells
+            assert self.cf.ae_global_att_dense_rate == 1.0, (
+                "latent_active_cells_only requires ae_global_att_dense_rate: 1.0"
+            )
+
+    def forward(self, tokens, coords=None, active_token_idxs=None):
+        """
+        active_token_idxs: optional indices of the tokens (dim 1) to process; all other tokens
+        are returned unchanged. Used to restrict attention to cells with data (regional models).
+        """
+        coords = coords if self.with_2d_rope else None
         aux_info = None
+        if active_token_idxs is None:
+            for block in self.ae_global_blocks:
+                tokens = checkpoint(block, tokens, coords, aux_info, use_reentrant=False)
+            return tokens
+
+        assert coords is None, "latent_active_cells_only is not supported with rope_2D"
+        tokens_active = tokens[:, active_token_idxs]
         for block in self.ae_global_blocks:
-            tokens = checkpoint(block, tokens, coords, aux_info, use_reentrant=False)
-        return tokens
+            tokens_active = checkpoint(block, tokens_active, None, aux_info, use_reentrant=False)
+        return tokens.index_copy(1, active_token_idxs, tokens_active.to(tokens.dtype))
 
 
 class IdentityEngine(torch.nn.Module):
@@ -554,6 +577,7 @@ class ForecastingEngine(torch.nn.Module):
         self.cf = cf
         self.num_healpix_cells = num_healpix_cells
         self.fe_blocks = torch.nn.ModuleList()
+        self.with_2d_rope = get_rope_2d_flags(self.cf)[1]
 
         global_rate = int(1 / self.cf.forecast_att_dense_rate)
         if mode_cfg.get("forecast", {}).get("policy") is not None:
@@ -572,7 +596,7 @@ class ForecastingEngine(torch.nn.Module):
                             dim_aux=dim_aux,
                             norm_eps=self.cf.norm_eps,
                             attention_dtype=get_dtype(self.cf.attention_dtype),
-                            with_2d_rope=self.cf.get("rope_2D", False),
+                            with_2d_rope=self.with_2d_rope,
                         )
                     )
                 else:
@@ -590,7 +614,7 @@ class ForecastingEngine(torch.nn.Module):
                             dim_aux=dim_aux,
                             norm_eps=self.cf.norm_eps,
                             attention_dtype=get_dtype(self.cf.attention_dtype),
-                            with_2d_rope=self.cf.get("rope_2D", False),
+                            with_2d_rope=self.with_2d_rope,
                         )
                     )
                 # Add MLP block
@@ -620,12 +644,31 @@ class ForecastingEngine(torch.nn.Module):
         for block in self.fe_blocks:
             block.apply(init_weights_final)
 
-    def forward(self, tokens, fstep, coords=None):
+    def forward(self, tokens, fstep, coords=None, active_token_idxs=None):
+        """
+        active_token_idxs: optional indices of the tokens (dim 1) to process; all other tokens
+        are returned unchanged (see GlobalAssimilationEngine.forward).
+        """
+        coords = coords if self.with_2d_rope else None
+        tokens_all = None
+        if active_token_idxs is not None:
+            assert coords is None, "latent_active_cells_only is not supported with rope_2D"
+            tokens_all, tokens = tokens, tokens[:, active_token_idxs]
+
         if self.training:
             # Impute noise to the latent state
             noise_std = self.cf.get("fe_impute_latent_noise_std", 0.0)
             if noise_std > 0.0:
-                tokens = tokens + torch.randn_like(tokens) * torch.norm(tokens) * noise_std
+                # "rms": noise_std is relative to the RMS of the latent, independent of its size
+                # "norm" (legacy): scaled by the norm of the whole tensor, i.e. sqrt(numel) * RMS
+                scaling = self.cf.get("fe_impute_latent_noise_scaling", "norm")
+                if scaling == "rms":
+                    scale = tokens.detach().pow(2).mean().sqrt()
+                elif scaling == "norm":
+                    scale = torch.norm(tokens)
+                else:
+                    raise ValueError(f"Unknown fe_impute_latent_noise_scaling: {scaling}")
+                tokens = tokens + torch.randn_like(tokens) * scale * noise_std
 
         aux_info = None
         for _b_idx, block in enumerate(self.fe_blocks):
@@ -633,6 +676,9 @@ class ForecastingEngine(torch.nn.Module):
                 tokens = checkpoint(block, tokens, use_reentrant=False)
             else:
                 tokens = checkpoint(block, tokens, coords, aux_info, use_reentrant=False)
+
+        if tokens_all is not None:
+            return tokens_all.index_copy(1, active_token_idxs, tokens.to(tokens_all.dtype))
         return tokens
 
 
@@ -722,6 +768,8 @@ class TargetPredictionEngineClassic(nn.Module):
         self.tr_mlp_hidden_factor = tr_mlp_hidden_factor
         self.softcap = softcap
         self.tte = torch.nn.ModuleList()
+        # dropout of the target readout blocks; default 0.1 keeps the previous hard-coded behaviour
+        pred_dropout_rate = cf.get("pred_dropout_rate", 0.1)
 
         for i in range(len(self.dims_embed) - 1):
             # Multi-Cross Attention Head
@@ -733,7 +781,7 @@ class TargetPredictionEngineClassic(nn.Module):
                     dim_head_proj=self.tr_dim_head_proj,
                     with_residual=True,
                     with_qk_lnorm=True,
-                    dropout_rate=0.1,  # Assuming dropout_rate is 0.1
+                    dropout_rate=pred_dropout_rate,
                     with_flash=self.cf.with_flash_attention,
                     norm_type=self.cf.norm_type,
                     qk_norm_type=self.cf.get("qk_norm_type", self.cf.norm_type),
@@ -750,7 +798,7 @@ class TargetPredictionEngineClassic(nn.Module):
                     MultiSelfAttentionHeadVarlen(
                         dim_embed=self.dims_embed[i],
                         num_heads=stream_config["target_readout"]["num_heads"],
-                        dropout_rate=0.1,  # Assuming dropout_rate is 0.1
+                        dropout_rate=pred_dropout_rate,
                         with_qk_lnorm=True,
                         with_flash=self.cf.with_flash_attention,
                         norm_type=self.cf.norm_type,
@@ -768,7 +816,7 @@ class TargetPredictionEngineClassic(nn.Module):
                     self.dims_embed[i + 1],
                     with_residual=True,
                     hidden_factor=self.tr_mlp_hidden_factor,
-                    dropout_rate=0.1,  # Assuming dropout_rate is 0.1
+                    dropout_rate=pred_dropout_rate,
                     norm_type=self.cf.norm_type,
                     dim_aux=(self.dim_coord_in if self.cf.pred_mlp_adaln else None),
                     norm_eps=self.cf.mlp_norm_eps,

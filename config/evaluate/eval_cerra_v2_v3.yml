@@ -1,0 +1,75 @@
+global_plotting_options:
+ regions: ["cerra"]
+ image_format : "png"
+ dpi_val : 300
+ fps: 2
+
+# CERRA v2 vs v3: same AE setup (nm5hj9xv config, 64 epochs, seed 42), both evaluated at epoch 64
+# on the same 60 validation samples (inference_cerra_streams_50.yml).
+# The targets differ: v2 = 10si / r_850, v3 = 10v / q_850 (AIFS conventions), so each run gets its
+# own channels. rmse and psd are in physical units and only comparable within a variable;
+# vrmse (rmse / std of the target) is unitless and can be compared across v2 and v3.
+evaluation:
+  metrics  :
+    - rmse
+    - vrmse
+    - psd:
+        psd_method: "fft_native"       # 2-D FFT on CERRA's own grid, no regridding
+        psd_native_shape: [869, 869]   # CERRA with trim_edge: 100 (same for v2 and v3)
+        psd_grid_spacing_km: 5.5
+        psd_taper_alpha: 0.1
+  regions: ["cerra"]
+  summary_plots : true
+  ratio_plots : false                  # ratios to a baseline run need shared channels
+  heat_maps : false
+  summary_dir: "/e/project1/weatherai/ibrahimi1/WeatherGenerator/plots/KNMI/eval_cerra_v2_v3"
+  plot_ensemble: false
+  plot_score_maps: false
+  print_summary: true                  # print the score values, for the HedgeDoc table
+  log_scale: false
+  add_grid: false
+  score_cards: false
+  bar_plots: false
+  num_processes: "auto"
+
+run_ids :
+      it89ygd6:
+          label: "AE 64ep - CERRA v2 (10si, r_850)"
+          color: "#800020"
+          rank: "all"
+          streams:
+            CERRA:
+              channels: ['10si', 'r_850']
+              evaluation:
+                forecast_step: "all"
+                sample: "all"
+                ensemble: "all"
+              plotting:
+                sample: [1]
+                forecast_step: "all"
+                ensemble: "mean"
+                plot_maps: true
+                plot_bias: true
+                plot_target: true
+                plot_histograms: false
+                plot_animations: false
+      kv1cr878:
+          label: "AE 64ep - CERRA v3 (10v, q_850)"
+          color: "#2471A3"
+          rank: "all"
+          streams:
+            CERRA:
+              channels: ['10v', 'q_850']
+              evaluation:
+                forecast_step: "all"
+                sample: "all"
+                ensemble: "all"
+              plotting:
+                sample: [1]
+                forecast_step: "all"
+                ensemble: "mean"
+                plot_maps: true
+                plot_bias: true
+                plot_target: true
+                plot_histograms: false
+                plot_animations: false

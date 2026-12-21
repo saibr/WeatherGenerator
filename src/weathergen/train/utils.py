@@ -18,9 +18,11 @@ from weathergen.common import config
 from weathergen.common.config import Config, merge_configs
 
 # Run stages
-Stage = Literal["train", "val", "test"]
+Stage = Literal["train", "val", "val_raw", "test"]
 TRAIN: Stage = "train"
 VAL: Stage = "val"
+# validation of the raw (non-EMA) model, only logged when validate_with_ema is enabled
+VAL_RAW: Stage = "val_raw"
 TEST: Stage = "test"
 
 # keys to filter using enabled: True/False

@@ -39,8 +39,14 @@ from weathergen.evaluate.scores.score_utils import to_list
 _logger = logging.getLogger(__name__)
 _logger.setLevel(logging.INFO)
 
+# score attrs written by the metric itself (not config parameters), ignored when matching
+_DERIVED_SCORE_ATTRS = {"attr_fsteps", "preserve_dims"}
+
 
 class WeatherGenReader(Reader):
+    # compare stored eval_settings with the current config before reusing a saved score
+    _check_eval_settings = True
+
     def __init__(self, eval_cfg: dict, run_id: str, private_paths: dict | None = None):
         super().__init__(eval_cfg, run_id, private_paths)
 
@@ -278,7 +284,9 @@ class WeatherGenReader(Reader):
 
             # Check eval_settings match current config
             stored_settings = data_dict.get("eval_settings", {})
-            current_settings = self.get_eval_settings(stream)
+            current_settings = (
+                self.get_eval_settings(stream) if self._check_eval_settings else stored_settings
+            )
             if stored_settings != current_settings:
                 _logger.info(
                     f"Eval settings changed for {score_path.name}: "
@@ -287,8 +295,17 @@ class WeatherGenReader(Reader):
                 )
                 return None
 
+            # compare only the metric parameters: stored attrs may also hold derived results
+            # (e.g. PSD curves 'fstep_0/10si/frequencies', 'attr_fsteps') that are not in the config
+            if isinstance(parameters, oc.DictConfig | oc.ListConfig):
+                parameters = oc.OmegaConf.to_container(parameters, resolve=True)
             for score_version in data_dict["scores"]:
-                if score_version["attrs"] == parameters:
+                stored_params = {
+                    k: v
+                    for k, v in score_version["attrs"].items()
+                    if "/" not in k and k not in _DERIVED_SCORE_ATTRS
+                }
+                if stored_params == parameters:
                     score = xr.DataArray.from_dict(score_version)
                     break
         return score
@@ -339,6 +356,10 @@ class WeatherGenReader(Reader):
 
 
 class WeatherGenJsonReader(WeatherGenReader):
+    # scores are only read, never recomputed, and there is no zarr output to compare the
+    # stored eval_settings against (get_eval_settings would need common_coords during __init__)
+    _check_eval_settings = False
+
     def __init__(
         self,
         eval_cfg: dict,

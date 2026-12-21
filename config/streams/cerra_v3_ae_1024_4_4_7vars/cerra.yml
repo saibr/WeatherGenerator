@@ -1,0 +1,54 @@
+# (C) Copyright 2024 WeatherGenerator contributors.
+#
+# This software is licensed under the terms of the Apache Licence Version 2.0
+# which can be obtained at http://www.apache.org/licenses/LICENSE-2.0.
+#
+# In applying this licence, ECMWF does not waive the privileges and immunities
+# granted to it by virtue of its status as an intergovernmental organisation
+# nor does it submit to any jurisdiction.
+
+CERRA :
+  type : anemoi
+  # CERRA v3 (AIFS conventions): two files joined in time. The first file ends 2020-12-31 to avoid the
+  # Jan-May 2021 overlap; 6 variables only present in the first file are dropped so both files match.
+  # Normalisation statistics come from the first file (1984-09-02 .. 2018-12-31, anemoi default).
+  anemoi_config:
+    concat:
+      - dataset: 'cerra-rr-an-oper-0001-mars-5p5km-1984-2021-3h-v3-rmi'
+        end: '2020-12-31T21:00:00'
+        drop: ['ro_3h', 'ro_6h', 'stl1', 'stl2', 'swvl1', 'swvl2']
+      - dataset: 'cerra-rr-an-oper-0001-mars-5p5km-2021-2025-3h-v3light-rmi'
+    trim_edge: 100 #755161 for 100, 470k points left for 200
+  stream_id : 0
+  frequency : 03:00:00
+  # v2 -> v3 mapping: 10si/10wdir -> 10u/10v, 2r -> 2d, r_* -> q_* (same levels)
+  # 7-channel ablation of the 72-var setup (same architecture), to test whether the 72
+  # channels compete for latent capacity: compare these channels with run vhm0ojmq
+  source : ['10u', '10v', '2t', 'sp', 'msl', 'q_850', 'z_500']
+  # all source channels are also targets (full autoencoding)
+  target : ['10u', '10v', '2t', 'sp', 'msl', 'q_850', 'z_500']
+  geoinfo_channels : [ 'insolation',
+                       'cos_local_time', 'sin_local_time', 'cos_julian_day', 'sin_julian_day',
+                       'cos_latitude', 'cos_longitude',
+                       'sin_latitude', 'sin_longitude',
+                       ]
+  loss_weight : 1.
+  token_size : 32
+  max_num_targets: 375000 #131072 #131072 # 262144   #131072 # 65536 #32768 #8192
+  embed :
+    net : transformer
+    num_tokens : 1
+    num_heads : 8
+    dim_embed : 512
+    num_blocks : 2
+  # pred_spatial_shared: ERA5
+  embed_target_coords :
+    net : linear
+    dim_embed : 1024
+  target_readout :
+    type : 'obs_value'
+    num_layers : 4
+    num_heads : 4
+  pred_head :
+    ens_size : 1
+    num_layers : 1

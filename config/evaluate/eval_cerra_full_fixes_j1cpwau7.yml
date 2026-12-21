@@ -1,0 +1,51 @@
+global_plotting_options:
+ regions: ["cerra"]
+ image_format : "png"
+ dpi_val : 500
+ fps: 2
+
+# Full-data AE (trained 1985-2022, evaluated on validation dates from 2023-10-01, 60 samples):
+# old 64-epoch setup vs. 32-epoch runs with the fixes (F1, F2). PSD at 0.05 deg (CERRA native ~5.5 km).
+evaluation:
+  metrics  :
+    - rmse
+    - psd:
+        psd_method: "fft"
+        psd_regrid_resolution: 0.05
+        lat_range: [20, 76]
+  regions: ["cerra"]
+  summary_plots : true
+  ratio_plots : true
+  heat_maps : false
+  summary_dir: "/e/project1/weatherai/ibrahimi1/WeatherGenerator/plots/KNMI/eval_cerra_full_fixes"
+  plot_ensemble: false #supported: false, "std", "minmax", "members"
+  plot_score_maps: false #plot scores on a 2D maps. it slows down score computation
+  print_summary: false #print out score values on screen. it can be verbose
+  log_scale: false
+  add_grid: false
+  score_cards: false
+  bar_plots: false
+  num_processes: "auto"  #options: int, "auto", 0 means no parallelism (default)
+
+default_streams:
+  CERRA:
+    channels: ['10si','r_850']
+    evaluation:
+      forecast_step: "all"
+      sample: "all"
+      ensemble: "all"
+    plotting:
+      sample: [1]
+      forecast_step: "all"
+      ensemble: "mean"
+      plot_maps: true
+      plot_bias: true
+      plot_target: true
+      plot_histograms: true
+      plot_animations: false
+
+run_ids :
+      j1cpwau7:
+          label: "2vars AE 32ep - old setup, epoch 32 of the 64ep run (EMA on, dropout 0.1, 375k targets)"
+          color: "#E67E22"
+          rank: "all"

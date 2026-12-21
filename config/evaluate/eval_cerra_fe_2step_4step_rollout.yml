@@ -1,0 +1,82 @@
+# Evaluation of the CERRA 2-step forecasting runs, rolled out to 4 steps of 3h (+3h ... +12h):
+# RMSE, PSD (2-D DCT on the native grid) and maps of the fields.
+# Inference: config/inference/inference_forecasting_cerra_streams_50_4step.yml, 60 samples from
+#   2023-10-01 00 UTC, checkpoint 63 (= 64 trained mini-epochs) for all runs. ytxw5z4z is a
+#   128-mini-epoch run, so it is evaluated halfway through its training.
+# Each key is the INFERENCE run id; the training run id is in the comment above it.
+#
+#   .venv/bin/evaluate --config config/evaluate/eval_cerra_fe_2step_4step_rollout.yml
+
+global_plotting_options:
+ regions: ["cerra"]
+ image_format : "png"
+ dpi_val : 500
+ fps: 2
+
+evaluation:
+  metrics  :
+    - rmse
+    - psd:
+        psd_method: "dct"              # 2-D DCT on CERRA's own grid, no regridding (as bris)
+        psd_native_shape: [869, 869]   # CERRA with trim_edge: 100
+        psd_grid_spacing_km: 5.5
+  regions: ["cerra"]
+  summary_plots : true
+  ratio_plots : true
+  heat_maps : false
+  summary_dir: "/e/project1/weatherai/ibrahimi1/WeatherGenerator/plots/KNMI/eval_cerra_fe_2step_4step_rollout"
+  plot_ensemble: false #supported: false, "std", "minmax", "members"
+  plot_score_maps: false #plot scores on a 2D maps. it slows down score computation
+  print_summary: false #print out score values on screen. it can be verbose
+  log_scale: false
+  add_grid: false
+  score_cards: false
+  bar_plots: false
+  num_processes: "auto"  #options: int, "auto", 0 means no parallelism (default)
+
+default_streams:
+  CERRA:
+    channels: ['10si','r_850']
+    evaluation:
+      forecast_step: "all"
+      sample: "all"
+      ensemble: "all"
+    plotting:
+      sample: [1]
+      forecast_step: "all"
+      ensemble: "mean"
+      plot_maps: true
+      plot_bias: true
+      plot_target: true
+      plot_histograms: false
+      plot_animations: false
+
+run_ids :
+      # training run ytxw5z4z
+      iggrtwus:
+          label: "FE 2 step(128)-no noise"
+          color: "tab:blue"
+          rank: "all"
+          model_base_dir: "/e/scratch/weatherai/shared_work/models"
+          results_base_dir: "/e/scratch/weatherai/shared_work/results/iggrtwus"
+      # training run nek19el2
+      pllo7kky:
+          label: "AE(64) + FE 2 step(64)-no noise"
+          color: "tab:orange"
+          rank: "all"
+          model_base_dir: "/e/scratch/weatherai/shared_work/models"
+          results_base_dir: "/e/scratch/weatherai/shared_work/results/pllo7kky"
+      # training run wf20xy9b
+      jveqf5qi:
+          label: "AE(64) + FE 2 step(64)-noise"
+          color: "tab:green"
+          rank: "all"
+          model_base_dir: "/e/scratch/weatherai/shared_work/models"
+          results_base_dir: "/e/scratch/weatherai/shared_work/results/jveqf5qi"
+      # training run gqr5lbcr
+      ttljmo7f:
+          label: "AE(64) + FE 2 step(64)-no noise-frozen enc/dec"
+          color: "tab:red"
+          rank: "all"
+          model_base_dir: "/e/scratch/weatherai/shared_work/models"
+          results_base_dir: "/e/scratch/weatherai/shared_work/results/ttljmo7f"

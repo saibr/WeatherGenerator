@@ -38,6 +38,7 @@ from weathergen.train.trainer_base import TrainerBase
 from weathergen.train.utils import (
     TRAIN,
     VAL,
+    VAL_RAW,
     NoOpGradScaler,
     Stage,
     cfg_keys_to_filter,
@@ -74,6 +75,7 @@ class Trainer(TrainerBase):
         self.last_grad_norm = None
         self.loss_calculator: LossCalculator | None = None
         self.loss_calculator_val: LossCalculator | None = None
+        self.loss_calculator_val_raw: LossCalculator | None = None
         self.lr_scheduler: LearningRateScheduler | None = None
         self.model = None
         self.model_params = None
@@ -374,6 +376,9 @@ class Trainer(TrainerBase):
         self.loss_calculator = LossCalculator(cf, self.training_cfg, TRAIN, device=self.device)
         val_cfg = self.validation_cfg
         self.loss_calculator_val = LossCalculator(cf, val_cfg, VAL, device=self.device)
+        # with EMA, validation runs on the EMA model; also track the raw model for comparison
+        if self.ema_model is not None:
+            self.loss_calculator_val_raw = LossCalculator(cf, val_cfg, VAL, device=self.device)
 
         # recover mini_epoch when continuing run
         if self.world_size_original is None:
@@ -640,6 +645,24 @@ class Trainer(TrainerBase):
                         metadata=extract_batch_metadata(batch),
                     )
 
+                    # also evaluate the raw (non-EMA) model on the same batch
+                    if self.loss_calculator_val_raw is not None:
+                        with torch.autocast(
+                            device_type=f"cuda:{cf.local_rank}",
+                            dtype=self.mixed_precision_dtype,
+                            enabled=cf.with_mixed_precision,
+                        ):
+                            preds_raw = self.model(
+                                self.model_params,
+                                batch.get_source_samples(),
+                            )
+                        _ = self.loss_calculator_val_raw.compute_loss(
+                            preds=preds_raw,
+                            targets_and_aux=targets_and_auxs,
+                            metadata=extract_batch_metadata(batch),
+                        )
+                        del preds_raw
+
                     # log output
                     if bidx < num_samples_write:
                         # denormalization function for data
@@ -668,6 +691,9 @@ class Trainer(TrainerBase):
 
                 self._log_terminal(0, mini_epoch, VAL)
                 self._log(VAL)
+                if self.loss_calculator_val_raw is not None:
+                    self._log_terminal(0, mini_epoch, VAL_RAW)
+                    self._log(VAL_RAW)
 
         # avoid that there is a systematic bias in the validation subset
         self.dataset_val.advance()
@@ -752,13 +778,14 @@ class Trainer(TrainerBase):
 
         Args:
             stage: Stage Is it's VAL, logs are treated as validation logs.
+                        If VAL_RAW, logs are validation logs of the raw (non-EMA) model.
                         If TRAIN, logs are treated as training logs
 
         Notes:
             - This method only executes logging on the main process (rank 0).
             - After logging, historical loss and standard deviation records are cleared.
         """
-        loss_calculator = self.loss_calculator_val if stage == VAL else self.loss_calculator
+        loss_calculator = self._get_loss_calculator(stage)
         avg_loss, losses_all, stddev_all = prepare_losses_for_logging(
             loss_calculator.loss_hist,
             loss_calculator.losses_unweighted_hist,
@@ -769,7 +796,7 @@ class Trainer(TrainerBase):
 
         if is_root():
             # plain logger
-            if stage == VAL:
+            if stage in (VAL, VAL_RAW):
                 self.train_logger.add_logs(stage, samples, losses_all, stddev_all)
 
             elif self.cf.general.istep >= 0:
@@ -787,6 +814,13 @@ class Trainer(TrainerBase):
         loss_calculator.loss_hist = []
         loss_calculator.losses_unweighted_hist = []
         loss_calculator.stddev_unweighted_hist = []
+
+    def _get_loss_calculator(self, stage: Stage) -> LossCalculator:
+        if stage == VAL:
+            return self.loss_calculator_val
+        if stage == VAL_RAW:
+            return self.loss_calculator_val_raw
+        return self.loss_calculator
 
     def _get_tensor_item(self, tensor):
         """
@@ -812,9 +846,9 @@ class Trainer(TrainerBase):
 
     def _log_terminal(self, bidx: int, mini_epoch: int, stage: Stage):
         print_freq = self.train_logging.terminal
-        if bidx % print_freq == 0 and bidx > 0 or stage == VAL:
+        if bidx % print_freq == 0 and bidx > 0 or stage in (VAL, VAL_RAW):
             # compute from last iteration
-            loss_calculator = self.loss_calculator_val if stage == VAL else self.loss_calculator
+            loss_calculator = self._get_loss_calculator(stage)
             avg_loss, losses_all, _ = prepare_losses_for_logging(
                 loss_calculator.loss_hist,
                 loss_calculator.losses_unweighted_hist,
@@ -822,9 +856,10 @@ class Trainer(TrainerBase):
             )
 
             if is_root():
-                if stage == VAL:
+                if stage in (VAL, VAL_RAW):
+                    name = "validation" if stage == VAL else "validation raw (non-EMA)"
                     logger.info(
-                        f"""validation ({self.cf.general.run_id}) : {mini_epoch:03d} : 
+                        f"""{name} ({self.cf.general.run_id}) : {mini_epoch:03d} : 
                         {np.nanmean(avg_loss)}"""
                     )
 

@@ -17,6 +17,22 @@ import torch.nn as nn
 logger = logging.getLogger(__name__)
 
 
+def get_rope_2d_flags(cf) -> tuple[bool, bool]:
+    """
+    Resolve where 2D RoPE is applied: (encoder, forecasting engine).
+
+    rope_2D is the default for both; ae_rope_2D (query aggregation + global assimilation
+    engines) and fe_rope_2D (forecasting engine) override it when set (not None).
+    """
+    default = bool(cf.get("rope_2D", False))
+    ae_rope = cf.get("ae_rope_2D", None)
+    fe_rope = cf.get("fe_rope_2D", None)
+    return (
+        default if ae_rope is None else bool(ae_rope),
+        default if fe_rope is None else bool(fe_rope),
+    )
+
+
 def get_num_parameters(block):
     nps = filter(lambda p: p.requires_grad, block.parameters())
     return sum([torch.prod(torch.tensor(p.size())) for p in nps])

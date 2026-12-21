@@ -9,6 +9,7 @@
 # granted to it by virtue of its status as an intergovernmental organisation
 # nor does it submit to any jurisdiction.
 
+import contextlib
 import logging
 import math
 import typing
@@ -38,7 +39,7 @@ from weathergen.model.engines import (
     TargetPredictionEngineClassic,
 )
 from weathergen.model.layers import MLP, NamedLinear
-from weathergen.model.utils import get_num_parameters
+from weathergen.model.utils import get_num_parameters, get_rope_2d_flags
 from weathergen.utils.distributed import is_root
 from weathergen.utils.utils import get_dtype, is_stream_forcing
 
@@ -109,8 +110,9 @@ class ModelParams(torch.nn.Module):
         )
         self.pe_global = torch.nn.Parameter(pe, requires_grad=False)
 
-        # RoPE coordinates
-        self.rope_2D = cf.get("rope_2D", False)
+        # RoPE coordinates, needed if the encoder (ae_rope_2D) or the forecasting engine
+        # (fe_rope_2D) uses 2D RoPE; both default to rope_2D (see get_rope_2d_flags)
+        self.rope_2D = any(get_rope_2d_flags(cf))
         if self.rope_2D:
             self.num_extra_tokens = cf.num_register_tokens + cf.num_class_tokens
             total_tokens = (
@@ -122,7 +124,7 @@ class ModelParams(torch.nn.Module):
                     1,
                     total_tokens,
                     2,
-                    dtype=self.dtype,
+                    dtype=torch.float32,  # bf16 is too coarse for scaled coords
                 ),
             )
             self.register_buffer(
@@ -130,7 +132,7 @@ class ModelParams(torch.nn.Module):
                 torch.zeros(
                     self.num_healpix_cells,
                     2,
-                    dtype=self.dtype,
+                    dtype=torch.float32,
                 ),
             )
         else:
@@ -205,6 +207,9 @@ class ModelParams(torch.nn.Module):
             # Shape: (num_healpix_cells, ae_local_num_queries, 2)
             verts, _ = healpix_verts_rots(self.healpix_level, 0.5, 0.5)
             coords = r3tos2(verts.to(self.rope_coords.device)).to(self.rope_coords.dtype)
+            # RoPE frequencies assume positions 0, 1, 2, ..., while neighbouring cell centres
+            # differ by only ~0.03 rad at healpix level 5; the scale stretches the coordinates
+            coords = coords * cf.get("rope_2D_coord_scale", 1.0)
             # Per-cell coords for QueryAggregationEngine (no query expansion)
             self.rope_cell_coords.data.copy_(coords)
             coords = coords.unsqueeze(1).repeat(1, cf.ae_local_num_queries, 1)
@@ -219,25 +224,36 @@ class ModelParams(torch.nn.Module):
         # teacher representation (evaluated without dropout) collapses to low rank.
         self.pe_global.data.fill_(0.0)
         xs = 2.0 * np.pi * torch.arange(0, dim_embed, 2, device=self.pe_global.device) / dim_embed
+        phase = torch.outer(torch.arange(self.num_healpix_cells, device=self.pe_global.device), xs)
+        if cf.get("pe_global_latlon", False):
+            # the index-based code above repeats every dim_embed / 2 cells, e.g. every 1024 cells
+            # for dim 2048, so at healpix level 5 all 12 base faces get the same codes (nested
+            # order). Instead encode the cell centre's lat/lon.
+            verts, _ = healpix_verts_rots(self.healpix_level, 0.5, 0.5)
+            latlon = r3tos2(verts.to(self.pe_global.device)).float()
+            # whole number frequencies thus no jump at date line, highest one about cell spacing
+            freqs = torch.logspace(
+                0,
+                math.log2(3 * 2**self.healpix_level),
+                xs.shape[0],
+                base=2,
+                device=self.pe_global.device,
+            ).round()
+            phase = torch.cat(
+                [torch.outer(latlon[:, 0], freqs[0::2]), torch.outer(latlon[:, 1], freqs[1::2])],
+                dim=1,
+            )
         self.pe_global.data[..., 0::2] = 0.5 * torch.sin(
             torch.outer(8 * torch.arange(cf.ae_local_num_queries, device=self.pe_global.device), xs)
         )
         self.pe_global.data[..., 0::2] += (
-            torch.sin(
-                torch.outer(torch.arange(self.num_healpix_cells, device=self.pe_global.device), xs)
-            )
-            .unsqueeze(1)
-            .repeat((1, cf.ae_local_num_queries, 1))
+            torch.sin(phase).unsqueeze(1).repeat((1, cf.ae_local_num_queries, 1))
         )
         self.pe_global.data[..., 1::2] = 0.5 * torch.cos(
             torch.outer(8 * torch.arange(cf.ae_local_num_queries, device=self.pe_global.device), xs)
         )
         self.pe_global.data[..., 1::2] += (
-            torch.cos(
-                torch.outer(torch.arange(self.num_healpix_cells, device=self.pe_global.device), xs)
-            )
-            .unsqueeze(1)
-            .repeat((1, cf.ae_local_num_queries, 1))
+            torch.cos(phase).unsqueeze(1).repeat((1, cf.ae_local_num_queries, 1))
         )
 
         # healpix neighborhood structure
@@ -337,12 +353,13 @@ class Model(torch.nn.Module):
         self.latent_heads = None
         self.latent_pre_norm = None
         # auxiliary tokens
-        self.class_token_idxs = list(
-            range(cf.num_register_tokens, cf.num_register_tokens + cf.num_class_tokens)
-        )
-        self.register_token_idxs = list(range(cf.num_register_tokens))
-        self.aux_token_idxs = list(range(cf.num_register_tokens + cf.num_class_tokens))
-        self.num_aux_tokens = cf.num_register_tokens + cf.num_class_tokens
+        # with ae_local_num_queries > 1 every aux token has num_queries slots (as the cells)
+        nq = cf.ae_local_num_queries
+        num_reg, num_cls = cf.num_register_tokens * nq, cf.num_class_tokens * nq
+        self.class_token_idxs = list(range(num_reg, num_reg + num_cls))
+        self.register_token_idxs = list(range(num_reg))
+        self.aux_token_idxs = list(range(num_reg + num_cls))
+        self.num_aux_tokens = num_reg + num_cls
 
     def _create_latent_pred_head(
         self, global_cfg, name, loss_cfg, use_class_token, use_patch_token
@@ -682,7 +699,10 @@ class Model(torch.nn.Module):
 
         output = ModelOutput(batch.get_output_len())
 
-        tokens, posteriors = self.encoder(model_params, batch)
+        # optionally restrict global and forecast attention to cells with data (regional models)
+        active_token_idxs = self.get_active_token_idxs(model_params, batch)
+
+        tokens, posteriors = self.encoder(model_params, batch, active_token_idxs=active_token_idxs)
         output.add_latent_prediction(0, "posteriors", posteriors)
 
         # recover batch dimension and separate input_steps
@@ -697,16 +717,53 @@ class Model(torch.nn.Module):
             without_grad = p_fwd and self.training and step != max(batch.get_output_idxs())
             if without_grad:
                 # Pushforward mode: advance tokens without grad; no decoding with torch.no_grad():
-                tokens = self.forecast_engine(tokens, step, model_params.rope_coords)
+                tokens = self.forecast_engine(
+                    tokens, step, model_params.rope_coords, active_token_idxs=active_token_idxs
+                )
                 continue
 
-            tokens = self.forecast_engine(tokens, step, model_params.rope_coords)
+            tokens = self.forecast_engine(
+                tokens, step, model_params.rope_coords, active_token_idxs=active_token_idxs
+            )
             # decoder predictions
             output = self.predict_decoders(model_params, step, tokens, batch, output)
             # latent predictions (raw and with SSL heads)
             output = self.predict_latent(model_params, step, tokens, batch, output)
 
         return output
+
+    def get_active_token_idxs(
+        self, model_params: ModelParams, batch: ModelBatch
+    ) -> torch.Tensor | None:
+        """
+        Indices of the latent tokens to process in the global and forecast engines when
+        cf.latent_active_cells_only is set, else None (all tokens).
+
+        Active cells are all HEALPix cells with source or target data anywhere in the batch, plus
+        their 1-ring (the decoder reads the 8 neighbours of each cell). Register and class tokens
+        are always active. The union over the batch keeps the indices identical for all samples.
+        """
+        if not self.cf.get("latent_active_cells_only", False):
+            return None
+
+        num_cells = self.num_healpix_cells
+        cell_lens = torch.sum(batch.tokens_lens, 2).reshape(-1, num_cells)
+        active = (cell_lens > 0).any(0)
+        for step in batch.get_output_idxs():
+            for sample in batch.samples:
+                for stream_data in sample.streams_data.values():
+                    t_lens = stream_data.target_coords_lens[step]
+                    if t_lens is not None and len(t_lens) == num_cells:
+                        active |= torch.as_tensor(t_lens, device=active.device) > 0
+
+        # cells with data and their 1-ring (hp_nbours holds self and the 8 neighbours)
+        cells = torch.unique(model_params.hp_nbours[active].flatten().to(torch.long))
+
+        num_queries = self.cf.ae_local_num_queries
+        queries = torch.arange(num_queries, device=cells.device)
+        cell_tokens = (cells.unsqueeze(1) * num_queries + queries).flatten() + self.num_aux_tokens
+        aux_tokens = torch.arange(self.num_aux_tokens, device=cells.device)
+        return torch.cat([aux_tokens, cell_tokens])
 
     def predict_latent(
         self,
@@ -769,11 +826,39 @@ class Model(torch.nn.Module):
         tokens_nbors = tokens.reshape(s).flatten(0, 1)[idxs.flatten()].flatten(0, 1)
         # TODO: precompute in model_params?
         tokens_nbors_lens = torch.full(
-            (s[0] * s[1] + 1,), fill_value=9, dtype=torch.int32, device=tokens_nbors.device
+            (s[0] * s[1] + 1,),
+            fill_value=idxs.shape[-1] * s[2],
+            dtype=torch.int32,
+            device=tokens_nbors.device,
         )
         tokens_nbors_lens[0] = 0
 
+        # optionally run coordinate embedding, decoder and prediction head in fp32 (no autocast)
+        decoder_fp32 = self.cf.get("decoder_fp32", False)
+        if decoder_fp32:
+            tokens, tokens_nbors = tokens.float(), tokens_nbors.float()
+            fp32_ctx = torch.autocast(device_type="cuda", enabled=False)
+        else:
+            fp32_ctx = contextlib.nullcontext()
+
         # pair with tokens from assimilation engine to obtain target tokens
+        with fp32_ctx:
+            output = self._predict_decoders_streams(
+                step, tokens, tokens_nbors, tokens_nbors_lens, s, batch, output
+            )
+        return output
+
+    def _predict_decoders_streams(
+        self,
+        step: int,
+        tokens: torch.Tensor,
+        tokens_nbors: torch.Tensor,
+        tokens_nbors_lens: torch.Tensor,
+        s: list,
+        batch: ModelBatch,
+        output: ModelOutput,
+    ) -> ModelOutput:
+        batch_size = len(batch)
         for stream_name in self.streams.keys():
             # extract target coords for current stream and fstep and convert to one tensor
             t_coords = [

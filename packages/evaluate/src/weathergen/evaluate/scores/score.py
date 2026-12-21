@@ -1903,6 +1903,15 @@ class Scores:
         psd_regrid_resolution: float = 1.0,
         psd_sht_truncation: int | None = None,
         lat_range: tuple[float, float] = (-60.0, 60.0),
+        psd_native_shape: tuple[int, int] | None = None,
+        psd_grid_spacing_km: float | None = None,
+        psd_taper_alpha: float = 0.1,
+        psd_proj4_str: str | None = None,
+        psd_n_bins: int | None = None,
+        psd_remove_mean: bool = False,
+        psd_bins_to_nyquist: bool = False,
+        psd_bin_stat: str = "mean",
+        psd_bin_edges: str = "bris",
     ) -> xr.DataArray:
         """Compute power spectral density for prediction and ground truth.
 
@@ -1917,7 +1926,8 @@ class Scores:
             Ground truth data array
         psd_method: str
             Method to compute the PSD. Options: 'sht' (spherical harmonic transform),
-            'fft' (2D Fourier transform)
+            'fft' (zonal Fourier transform), 'fft_native' / 'dct' (2D Fourier / cosine
+            transform on the native grid of a limited-area model)
         psd_regrid_resolution: float
             Resolution in degrees to regrid data for PSD calculation. Default is 1.0 degree
         psd_sht_truncation: int | None
@@ -1925,6 +1935,27 @@ class Scores:
         lat_range: tuple[float, float]
             Latitude range (min, max) to include in PSD calculation. Default is (-60,
             60) degrees.
+        psd_native_shape: tuple[int, int] | None
+            Native grid shape (ny, nx) for psd_method 'fft_native' and 'dct', e.g. (869, 869)
+            for CERRA.
+        psd_grid_spacing_km: float | None
+            Native grid spacing in km for psd_method 'fft_native' and 'dct', e.g. 5.5 for CERRA.
+        psd_taper_alpha: float
+            Tukey taper towards the domain edges for psd_method 'fft_native'.
+        psd_proj4_str: str | None
+            Projection of the native grid for psd_method 'dct'. When given, the grid spacing
+            is derived from the coordinates (as in bris) instead of psd_grid_spacing_km.
+        psd_n_bins: int | None
+            Number of wavenumber bins for psd_method 'dct'. Default min(ny, nx) // 2.
+        psd_remove_mean: bool
+            Remove the domain mean before the DCT (bris keeps it). Default False.
+        psd_bins_to_nyquist: bool
+            End the DCT bins at the Nyquist wavenumber instead of the corner (bris). Default False.
+        psd_bin_stat: str
+            'mean' (bris) or 'sum' of the DCT power per bin. Default 'mean'.
+        psd_bin_edges: str
+            'bris' (linear bins, default) or 'rings' (one DCT mode step wide, robust to
+            rounding) for psd_method 'dct'.
 
         Returns
         -------
@@ -1955,8 +1986,10 @@ class Scores:
         n_points = gt.sizes[spatial_dim]
         nlat, lats, lons = self._get_psd_grid_info(gt, spatial_dim)
 
-        if psd_method == "fft" and (lats is None or lons is None):
-            raise ValueError(f"PSD method 'fft' requires lat/lon coords on '{spatial_dim}'.")
+        if psd_method in ("fft", "fft_native", "dct") and (lats is None or lons is None):
+            raise ValueError(
+                f"PSD method '{psd_method}' requires lat/lon coords on '{spatial_dim}'."
+            )
 
         # Detect grid type once for the entire stream (avoid repeated detection per channel)
         grid_type = None
@@ -1973,6 +2006,15 @@ class Scores:
             psd_sht_truncation=psd_sht_truncation,
             lat_range=lat_range,
             grid_type=grid_type,
+            psd_native_shape=psd_native_shape,
+            psd_grid_spacing_km=psd_grid_spacing_km,
+            psd_taper_alpha=psd_taper_alpha,
+            psd_proj4_str=psd_proj4_str,
+            psd_n_bins=psd_n_bins,
+            psd_remove_mean=psd_remove_mean,
+            psd_bins_to_nyquist=psd_bins_to_nyquist,
+            psd_bin_stat=psd_bin_stat,
+            psd_bin_edges=psd_bin_edges,
         )
 
         # Dims to preserve (e.g. channel) vs batch dims (sample, ens)

@@ -1,0 +1,36 @@
+# Same as inference_forecasting_cerra_streams_50.yml, but 4 forecast steps of 3h
+# (+3h, +6h, +9h, +12h) instead of 1. Runs were trained with 3h steps, num_steps 2.
+#
+#   ../WeatherGenerator-private/hpc/launch-slurm.py --stage inference --from-run-id <run> \
+#       --mini-epoch 63 --nodes 1 --no-register --wgen-dir $(pwd) \
+#       --config config/inference/inference_forecasting_cerra_streams_50_4step.yml \
+#       --time=01:00:00
+#
+# Notes
+# - mini-epoch 63 = state after 64 trained mini-epochs. In finished 64-epoch runs chkpt00064 is
+#   only the post-loop copy of the same weights; in the 128-epoch run ytxw5z4z chkpt00064 already
+#   contains one extra mini-epoch, so 63 is the comparable checkpoint for all runs.
+# - 60 samples = initial times 2023-10-01 00 UTC ... 2023-10-08 09 UTC (3h spacing).
+
+# Same streams as in training (config/streams/cerra_ae_1024_4_4) but max_num_targets: -1, so the
+# full 869 x 869 grid is written instead of a random subset of 375000 points. Required for the
+# DCT PSD.
+streams_directory: config/inference/streams/cerra_ae_1024_4_4
+
+data_loading:
+  # 60 samples / 4 GPUs = 15 per GPU; 5 workers divide 15 evenly. Fewer than the training
+  # value (12) to limit host memory, since each sample now holds 5 time windows.
+  num_workers: 5
+
+test_config:
+  start_date: 2023-10-01T00:00
+  end_date: 2023-12-31T00:00
+  output:
+    num_samples: 60
+  samples_per_mini_epoch: 60
+  # 3h forecast, four steps
+  forecast:
+    time_step: 03:00:00
+    offset: 1
+    num_steps: 4
+    policy: "fixed"

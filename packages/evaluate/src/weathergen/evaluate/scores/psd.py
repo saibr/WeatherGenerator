@@ -9,7 +9,7 @@
 
 """Power Spectral Density (PSD) computation.
 
-Provides two PSD computation paths:
+Provides four PSD computation paths:
 
 - **Path A – SHT-based PSD** (``method="sht"``):
   Spherical Harmonic Transform on separable grids (octahedral, reduced
@@ -19,6 +19,14 @@ Provides two PSD computation paths:
   https://github.com/ecmwf/anemoi-core/blob/main/models/src/anemoi/models/layers/spectral_transforms.py
   [anemoi.models.spectral_helpers]
   https://github.com/ecmwf/anemoi-core/blob/main/models/src/anemoi/models/layers/spectral_helpers.py
+
+- **Path C – native-grid FFT PSD** (``method="fft_native"``):
+  Isotropic 2-D FFT directly on the native grid of a limited-area model (e.g. CERRA's
+  Lambert grid), without regridding. See ``native_fft_psd``.
+
+- **Path D – native-grid DCT PSD** (``method="dct"``):
+  Isotropic 2-D DCT on the native grid of a limited-area model, compatible with
+  ``DCTPowerSpectrum`` of bris-inference (metno). See ``native_dct_psd``.
 
 - **Path B – FFT PSD** (``method="fft"``):
   1-D zonal FFT along the longitude dimension.  This method **requires a regular
@@ -474,7 +482,7 @@ def _fft_psd_calc(ht: np.typing.NDArray) -> np.typing.NDArray:
     """
     n = len(ht)
     hf = np.fft.rfft(ht, norm="forward")
-    power = np.abs(hf[1 : round(n / 2 + 1)]) ** 2
+    power = np.abs(hf[1 : n // 2 + 1]) ** 2 #power = np.abs(hf[1 : round(n / 2 + 1)]) ** 2
     power *= 2.0  # compensate for positive frequencies only
     return power
 
@@ -516,7 +524,8 @@ def _calcposfreq(npoints: int, spacing_deg: float = 1.0) -> np.typing.NDArray:
         Positive frequencies, length ``npoints // 2``.
     """
     freq = np.fft.fftfreq(npoints, d=spacing_deg)
-    return np.abs(freq[1 : round(npoints / 2 + 1)])
+    return np.abs(freq[1 : npoints // 2 + 1])
+    #return np.abs(freq[1 : round(npoints / 2 + 1)])
 
 
 def fft_psd(
@@ -602,9 +611,257 @@ def fft_psd(
         psds.append(_cubepsd(data_3d[s]))
     psd_result = np.mean(psds, axis=0)
 
-    spacing = 360.0 / nlon_sub if nlon_sub > 0 else regrid_resolution
+    #spacing = 360.0 / nlon_sub if nlon_sub > 0 else regrid_resolution
+    spacing = float(np.diff(lon_axis).mean()) if nlon_sub > 1 else regrid_resolution
     frequencies = _calcposfreq(nlon_sub, spacing_deg=spacing)
     return frequencies, psd_result
+
+
+def native_fft_psd(
+    data: np.typing.NDArray,
+    lats: np.typing.NDArray,
+    lons: np.typing.NDArray,
+    native_shape: tuple[int, int],
+    grid_spacing_km: float,
+    taper_alpha: float = 0.1,
+) -> tuple[np.typing.NDArray, np.typing.NDArray]:
+    """Compute an isotropic 2-D FFT PSD on the native grid of a limited-area model.
+
+    Intended for regional data stored as a flat, row-major (ny, nx) grid with (nearly) uniform
+    spacing, e.g. CERRA on its Lambert projection. No regridding is done: each field is reshaped
+    to ``native_shape``, its mean is removed, it is tapered towards the edges with a 2-D Tukey
+    window (a limited area is not periodic) and the 2-D power is summed over rings of constant
+    wavenumber. The total power over all rings approximates the field variance.
+
+    Parameters
+    ----------
+    data : np.typing.NDArray
+        Field values, shape ``(n_samples, n_points)`` or ``(n_points,)``, with
+        ``n_points == ny * nx`` in row-major order.
+    lats, lons : np.typing.NDArray
+        Per-point coordinates, used to check that the points form a smooth row-major grid.
+    native_shape : tuple[int, int]
+        Grid shape ``(ny, nx)``, e.g. ``(869, 869)`` for CERRA with ``trim_edge: 100``.
+    grid_spacing_km : float
+        Grid spacing in km (5.5 for CERRA).
+    taper_alpha : float
+        Tukey window parameter (fraction of each axis that is tapered); 0 disables tapering.
+
+    Returns
+    -------
+    wavenumbers : np.typing.NDArray
+        Ring wavenumbers in cycles/km, shape ``(nk,)``.
+    psd : np.typing.NDArray
+        Power per ring averaged over samples, shape ``(nk,)``.
+    """
+    from scipy.signal.windows import tukey
+
+    if data.ndim == 1:
+        data = data.reshape(1, -1)
+    ny, nx = (int(n) for n in native_shape)
+    n_samples, n_points = data.shape
+    if ny * nx != n_points:
+        raise ValueError(
+            f"fft_native: native_shape {native_shape} has {ny * nx} points but data has "
+            f"{n_points}. Is the full grid present (e.g. no target subsampling)?"
+        )
+
+    # a wrong shape or point order gives jumps of tens of degrees between neighbours
+    lat2d, lon2d = np.asarray(lats).reshape(ny, nx), np.asarray(lons).reshape(ny, nx)
+    max_step = max(
+        np.hypot(np.diff(lat2d, axis=1), np.diff(lon2d, axis=1)).max(),
+        np.hypot(np.diff(lat2d, axis=0), np.diff(lon2d, axis=0)).max(),
+    )
+    if max_step > 1.0:
+        raise ValueError(
+            f"fft_native: points do not form a smooth row-major {native_shape} grid "
+            f"(max step between neighbours {max_step:.2f} deg)."
+        )
+
+    window = np.outer(tukey(ny, taper_alpha), tukey(nx, taper_alpha))
+    norm = n_points * np.sum(window**2)
+
+    # ring index of every 2-D wavenumber, rings of width 1 / (max(ny, nx) * spacing)
+    ky = np.fft.fftfreq(ny, d=grid_spacing_km)
+    kx = np.fft.fftfreq(nx, d=grid_spacing_km)
+    k_abs = np.hypot(*np.meshgrid(ky, kx, indexing="ij"))
+    dk = 1.0 / (max(ny, nx) * grid_spacing_km)
+    ring = np.rint(k_abs / dk).astype(np.int64)
+    n_rings = min(ny, nx) // 2  # rings up to the Nyquist wavenumber of the shorter axis
+
+    psd = np.zeros(n_rings)
+    for s in range(n_samples):
+        field = data[s].reshape(ny, nx).astype(np.float64)
+        field = (field - field.mean()) * window
+        power = np.abs(np.fft.fft2(field)) ** 2 / norm
+        psd += np.bincount(ring.ravel(), weights=power.ravel(), minlength=n_rings + 1)[
+            1 : n_rings + 1
+        ]
+    psd /= n_samples
+
+    wavenumbers = np.arange(1, n_rings + 1) * dk
+    return wavenumbers, psd
+
+
+def _projected_spacing_m(
+    lat2d: np.typing.NDArray, lon2d: np.typing.NDArray, proj4_str: str
+) -> tuple[float, float]:
+    """Return the (row, column) grid spacing in metres of a projected (ny, nx) grid.
+
+    As in bris ``projections.get_xy`` / ``DCTPowerSpectrum.get_bins``: the points are projected,
+    x is read along the first row and y along the first column, and the spacing must be uniform
+    to within 1 m.
+    """
+    import pyproj
+
+    transformer = pyproj.Transformer.from_proj(
+        pyproj.Proj("proj+=longlat"), pyproj.Proj(proj4_str)
+    )
+    xx, yy = transformer.transform(lon2d, lat2d)
+    spacing = []
+    for steps, axis in ((np.diff(yy[:, 0]), "y"), (np.diff(xx[0, :]), "x")):
+        d = float(np.mean(steps))
+        if not np.allclose(steps, d, atol=1.0):
+            raise ValueError(
+                f"dct: non-uniform grid spacing in {axis}-direction for {proj4_str!r}."
+            )
+        spacing.append(abs(d))
+    return spacing[0], spacing[1]
+
+
+def native_dct_psd(
+    data: np.typing.NDArray,
+    lats: np.typing.NDArray,
+    lons: np.typing.NDArray,
+    native_shape: tuple[int, int],
+    grid_spacing_km: float | None = None,
+    proj4_str: str | None = None,
+    n_bins: int | None = None,
+    remove_mean: bool = False,
+    bins_to_nyquist: bool = False,
+    bin_stat: str = "mean",
+    bin_edges: str = "bris",
+) -> tuple[np.typing.NDArray, np.typing.NDArray]:
+    """Compute an isotropic 2-D DCT PSD on the native grid of a limited-area model.
+
+    Follows ``DCTPowerSpectrum`` of bris-inference (metno), after Denis et al. (2002): DCT-II
+    with orthonormal scaling, wavenumber ``k = pi * m / (n * dx)`` for mode ``m`` on an
+    ``n``-point axis, ``n_bins`` linear bins from 0 to the largest ``k`` (the corner of the
+    spectral domain) and the mean power per bin (0 for empty bins). The DCT implies a mirrored
+    extension of the field, so no taper is needed. The defaults reproduce bris; the options
+    deviate from it:
+
+    - ``remove_mean``: subtract the domain mean, which bris keeps (it lands in the first bin).
+    - ``bins_to_nyquist``: end the bins at the Nyquist wavenumber of the coarser axis instead of
+      the corner, so the last bins are not filled by diagonal modes only.
+    - ``bin_stat="sum"``: sum instead of average the power per bin; the sum over all bins is
+      then the field variance (energy spectrum, as in ``native_fft_psd``).
+    - ``bin_edges="rings"``: rings one DCT mode step wide, centred on whole multiples of the
+      step. With the bris edges many modes of an odd square grid (e.g. the whole diagonal of
+      CERRA's 869 x 869) lie exactly on a bin edge, so their bin depends on rounding and moves
+      with a change of the grid spacing in the last digits. Ring edges lie at half-integer
+      multiples of the step, which no mode radius ``sqrt(a**2 + b**2)`` can hit on a square
+      grid. ``n_bins`` is then ignored and the mean (k = 0) is left out.
+
+    Parameters
+    ----------
+    data : np.typing.NDArray
+        Field values, shape ``(n_samples, n_points)`` or ``(n_points,)``, with
+        ``n_points == ny * nx`` in row-major order.
+    lats, lons : np.typing.NDArray
+        Per-point coordinates, used to check the grid and, with ``proj4_str``, for the spacing.
+    native_shape : tuple[int, int]
+        Grid shape ``(ny, nx)``, e.g. ``(869, 869)`` for CERRA with ``trim_edge: 100``.
+    grid_spacing_km : float | None
+        Grid spacing in km, used for both axes. Ignored when ``proj4_str`` is given.
+    proj4_str : str | None
+        Projection of the grid; the spacing is then derived from the coordinates, as in bris.
+    n_bins : int | None
+        Number of wavenumber bins, defaults to ``min(ny, nx) // 2``.
+    remove_mean, bins_to_nyquist, bin_stat, bin_edges :
+        Deviations from bris, see above.
+
+    Returns
+    -------
+    wavenumbers : np.typing.NDArray
+        Bin-centre wavenumbers in cycles/km, shape ``(n_bins,)``. bris reports
+        ``2 * pi * wavenumbers / 1000`` (rad/m).
+    psd : np.typing.NDArray
+        Power per bin averaged over samples, shape ``(n_bins,)``.
+    """
+    from scipy.fft import dctn
+
+    if bin_stat not in ("mean", "sum"):
+        raise ValueError(f"dct: bin_stat must be 'mean' or 'sum', got {bin_stat!r}.")
+    if bin_edges not in ("bris", "rings"):
+        raise ValueError(f"dct: bin_edges must be 'bris' or 'rings', got {bin_edges!r}.")
+    if data.ndim == 1:
+        data = data.reshape(1, -1)
+    ny, nx = (int(n) for n in native_shape)
+    n_samples, n_points = data.shape
+    if ny * nx != n_points:
+        raise ValueError(
+            f"dct: native_shape {native_shape} has {ny * nx} points but data has "
+            f"{n_points}. Is the full grid present (e.g. no target subsampling)?"
+        )
+
+    # a wrong shape or point order gives jumps of tens of degrees between neighbours
+    lat2d, lon2d = np.asarray(lats).reshape(ny, nx), np.asarray(lons).reshape(ny, nx)
+    max_step = max(
+        np.hypot(np.diff(lat2d, axis=1), np.diff(lon2d, axis=1)).max(),
+        np.hypot(np.diff(lat2d, axis=0), np.diff(lon2d, axis=0)).max(),
+    )
+    if max_step > 1.0:
+        raise ValueError(
+            f"dct: points do not form a smooth row-major {native_shape} grid "
+            f"(max step between neighbours {max_step:.2f} deg)."
+        )
+
+    if proj4_str is not None:
+        dy, dx = _projected_spacing_m(lat2d, lon2d, proj4_str)
+    elif grid_spacing_km is not None:
+        dy = dx = 1000.0 * grid_spacing_km
+    else:
+        raise ValueError("dct: requires psd_grid_spacing_km or psd_proj4_str.")
+
+    # wavenumbers in rad/m, computed exactly as in bris: on odd square grids many modes lie
+    # exactly on a bin edge, and the same arithmetic is needed to break those ties the same way
+    ky = np.pi * np.arange(ny) / (ny * dy)
+    kx = np.pi * np.arange(nx) / (nx * dx)
+    ky2d, kx2d = np.meshgrid(ky, kx, indexing="ij")
+    k_abs = np.sqrt(ky2d**2 + kx2d**2)
+    k_max = min(ky.max(), kx.max()) if bins_to_nyquist else k_abs.max()
+    if bin_edges == "rings":
+        # rings of the coarser mode step, so every ring holds modes of both axes
+        dk = max(ky[1], kx[1])
+        n_bins = int(np.floor(k_max / dk + 0.5))
+        bins = np.rint(k_abs.ravel() / dk).astype(np.int64)
+        k_centres = np.arange(1, n_bins + 1) * dk
+    else:
+        n_bins = n_bins or min(ny, nx) // 2
+        k_edges = np.linspace(0.0, k_max, n_bins + 1)
+        # values at or beyond k_max fall outside, as with np.digitize in bris
+        bins = np.digitize(k_abs.ravel(), k_edges)
+        k_centres = 0.5 * (k_edges[1:] + k_edges[:-1])
+    # bins 1..n_bins, 0-based below
+    inside = (bins >= 1) & (bins <= n_bins)
+    bins = bins[inside] - 1
+    counts = np.bincount(bins, minlength=n_bins)
+
+    psd = np.zeros(n_bins)
+    for s in range(n_samples):
+        field = data[s].reshape(ny, nx).astype(np.float64)
+        if remove_mean:
+            field = field - field.mean()
+        power = dctn(field, type=2, norm="ortho").ravel()[inside] ** 2
+        binned = np.bincount(bins, weights=power, minlength=n_bins)
+        if bin_stat == "mean":
+            binned = np.divide(binned, counts, out=np.zeros(n_bins), where=counts > 0)
+        psd += binned
+    psd /= n_samples
+
+    wavenumbers = k_centres * 1000.0 / (2 * np.pi)
+    return wavenumbers, psd
 
 
 # ---------------------------------------------------------------------------
@@ -622,6 +879,15 @@ def compute_psd_for_field(
     regrid_resolution: float = 1.0,
     sht_truncation: int | None = None,
     grid_type: str = "octahedral",
+    native_shape: tuple[int, int] | None = None,
+    grid_spacing_km: float | None = None,
+    taper_alpha: float = 0.1,
+    proj4_str: str | None = None,
+    n_bins: int | None = None,
+    remove_mean: bool = False,
+    bins_to_nyquist: bool = False,
+    bin_stat: str = "mean",
+    bin_edges: str = "bris",
 ) -> tuple[np.typing.NDArray, np.typing.NDArray]:
     """Compute PSD using the selected method.
 
@@ -630,7 +896,8 @@ def compute_psd_for_field(
     data : np.typing.NDArray
         Spatial field.  Shape depends on the method (see ``sht_psd`` / ``fft_psd``).
     method : str
-        ``"sht"`` for SHT-based PSD, ``"fft"`` for FFT PSD.
+        ``"sht"`` for SHT-based PSD, ``"fft"`` for FFT PSD, ``"fft_native"`` / ``"dct"``
+        for a 2-D FFT / DCT on the native grid of a limited-area model.
     nlat : int | None
         Number of latitudes (required for SHT method).
     lats, lons : np.typing.NDArray | None
@@ -670,8 +937,39 @@ def compute_psd_for_field(
             lat_range=lat_range,
             regrid_resolution=regrid_resolution,
         )
+    elif method == "fft_native":
+        if native_shape is None or grid_spacing_km is None:
+            raise ValueError(
+                "method='fft_native' requires psd_native_shape and psd_grid_spacing_km"
+            )
+        return native_fft_psd(
+            data=data,
+            lats=lats,
+            lons=lons,
+            native_shape=native_shape,
+            grid_spacing_km=grid_spacing_km,
+            taper_alpha=taper_alpha,
+        )
+    elif method == "dct":
+        if native_shape is None:
+            raise ValueError("method='dct' requires psd_native_shape")
+        return native_dct_psd(
+            data=data,
+            lats=lats,
+            lons=lons,
+            native_shape=native_shape,
+            grid_spacing_km=grid_spacing_km,
+            proj4_str=proj4_str,
+            n_bins=n_bins,
+            remove_mean=remove_mean,
+            bins_to_nyquist=bins_to_nyquist,
+            bin_stat=bin_stat,
+            bin_edges=bin_edges,
+        )
     else:
-        raise ValueError(f"Unknown PSD method: {method!r}. Use 'sht' or 'fft'.")
+        raise ValueError(
+            f"Unknown PSD method: {method!r}. Use 'sht', 'fft', 'fft_native' or 'dct'."
+        )
 
 
 def compute_psd_score(
@@ -686,6 +984,15 @@ def compute_psd_score(
     psd_sht_truncation: int | None = None,
     lat_range: tuple[float, float] = (-60.0, 60.0),
     grid_type: str | None = None,
+    psd_native_shape: tuple[int, int] | None = None,
+    psd_grid_spacing_km: float | None = None,
+    psd_taper_alpha: float = 0.1,
+    psd_proj4_str: str | None = None,
+    psd_n_bins: int | None = None,
+    psd_remove_mean: bool = False,
+    psd_bins_to_nyquist: bool = False,
+    psd_bin_stat: str = "mean",
+    psd_bin_edges: str = "bris",
 ) -> tuple[float, dict]:
     """Compute PSD for a pair of 2-D fields and return a scalar score + curves.
 
@@ -715,6 +1022,11 @@ def compute_psd_score(
         Pre-detected grid type (``"octahedral"``, ``"regular"``).
         When ``None``, the grid type is auto-detected from lats/lons.
         Pass a pre-computed value to avoid repeated detection across channels.
+    psd_native_shape, psd_grid_spacing_km, psd_taper_alpha :
+        Grid shape ``(ny, nx)``, spacing in km and Tukey taper for ``"fft_native"``.
+        Shape and spacing are also used by ``"dct"``.
+    psd_proj4_str, psd_n_bins, psd_remove_mean, psd_bins_to_nyquist, psd_bin_stat, psd_bin_edges :
+        Options of ``"dct"``, see ``native_dct_psd``.
 
     Returns
     -------
@@ -733,6 +1045,14 @@ def compute_psd_score(
     lats_valid = lats[valid_mask] if lats is not None and len(lats) == n_points else lats
     lons_valid = lons[valid_mask] if lons is not None and len(lons) == n_points else lons
     nlat_valid = len(np.unique(lats_valid)) if lats_valid is not None else nlat
+
+    # the native-grid transforms need the complete grid; masked points would break its shape
+    if psd_method in ("fft_native", "dct") and gt.shape[-1] != n_points:
+        _logger.warning(
+            f"PSD ({psd_method}): {n_points - gt.shape[-1]} masked points, the native grid is "
+            f"incomplete. Skipping."
+        )
+        return np.nan, {}
 
     # Auto-detect grid type if not pre-computed by caller
     if psd_method == "sht":
@@ -769,6 +1089,15 @@ def compute_psd_score(
             regrid_resolution=psd_regrid_resolution,
             sht_truncation=psd_sht_truncation,
             grid_type=grid_type,
+            native_shape=psd_native_shape,
+            grid_spacing_km=psd_grid_spacing_km,
+            taper_alpha=psd_taper_alpha,
+            proj4_str=psd_proj4_str,
+            n_bins=psd_n_bins,
+            remove_mean=psd_remove_mean,
+            bins_to_nyquist=psd_bins_to_nyquist,
+            bin_stat=psd_bin_stat,
+            bin_edges=psd_bin_edges,
         )
         freq_p, psd_p = compute_psd_for_field(
             data=p,
@@ -780,6 +1109,15 @@ def compute_psd_score(
             regrid_resolution=psd_regrid_resolution,
             sht_truncation=psd_sht_truncation,
             grid_type=grid_type,
+            native_shape=psd_native_shape,
+            grid_spacing_km=psd_grid_spacing_km,
+            taper_alpha=psd_taper_alpha,
+            proj4_str=psd_proj4_str,
+            n_bins=psd_n_bins,
+            remove_mean=psd_remove_mean,
+            bins_to_nyquist=psd_bins_to_nyquist,
+            bin_stat=psd_bin_stat,
+            bin_edges=psd_bin_edges,
         )
     except Exception:
         _logger.exception("PSD computation failed, returning NaN.")

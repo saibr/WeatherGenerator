@@ -738,6 +738,7 @@ class LinePlots:
         self,
         psd_datasets: list[dict],
         labels: list[str],
+        colors: list[str | None] | None = None,
         tag: str = "",
         variable: str = "",
         forecast_step: str = "",
@@ -754,6 +755,10 @@ class LinePlots:
             ``Scores.calc_psd`` in ``.attrs``.
         labels : list[str]
             Human-readable label for each run.
+        colors : list[str | None], optional
+            Matplotlib colors corresponding to ``psd_datasets``. When a
+            color is ``None`` (or no list is provided), fall back to the
+            default PSD color cycle.
         tag : str
             Filename tag.
         """
@@ -761,7 +766,14 @@ class LinePlots:
         out_dir.mkdir(parents=True, exist_ok=True)
 
         # Use the target from the first run as reference
-        freq = np.asarray(psd_datasets[0]["frequencies"])
+        psd_method = psd_datasets[0].get("psd_method", "sht")
+        # native-grid methods: plot against wavelength in km (1 / wavenumber) instead of wavenumber
+        native = psd_method in ("fft_native", "dct")
+
+        def to_x(f):
+            return 1.0 / np.asarray(f) if native else np.asarray(f)
+
+        freq = to_x(psd_datasets[0]["frequencies"])
         tar_psd = np.asarray(psd_datasets[0]["psd_target"])
 
         fig, (ax_spec, ax_ratio) = plt.subplots(
@@ -773,18 +785,22 @@ class LinePlots:
 
         # Upper panel: log-log spectra
         ax_spec.loglog(freq, tar_psd, color="black", lw=1.5, label="Target")
-        colors = plt.cm.tab10.colors
+        default_colors = plt.cm.tab10.colors
         for i, (ds, label) in enumerate(zip(psd_datasets, labels, strict=False)):
-            c = colors[i % len(colors)]
+            configured_color = colors[i] if colors is not None else None
+            c = (
+                configured_color
+                if configured_color is not None
+                else default_colors[i % len(default_colors)]
+            )
             ax_spec.loglog(
-                np.asarray(ds["frequencies"]),
+                to_x(ds["frequencies"]),
                 np.asarray(ds["psd_prediction"]),
                 color=c,
                 lw=1.5,
                 label=label,
             )
         ax_spec.set_ylabel("Power")
-        psd_method = psd_datasets[0].get("psd_method", "sht")
         title_parts = [f"PSD ({psd_method})"]
         if variable:
             title_parts.append(variable)
@@ -796,14 +812,25 @@ class LinePlots:
 
         # Lower panel: ratio (pred / target)
         for i, (ds, label) in enumerate(zip(psd_datasets, labels, strict=False)):
-            c = colors[i % len(colors)]
+            configured_color = colors[i] if colors is not None else None
+            c = (
+                configured_color
+                if configured_color is not None
+                else default_colors[i % len(default_colors)]
+            )
             pred = np.asarray(ds["psd_prediction"])
             with np.errstate(divide="ignore", invalid="ignore"):
                 ratio = np.where(tar_psd > 0, pred / tar_psd, np.nan)
             ax_ratio.semilogx(freq, ratio, color=c, lw=1.2, label=label)
         ax_ratio.axhline(1.0, ls="--", color="gray", lw=0.8)
         ax_ratio.set_ylabel("Pred / Target")
-        ax_ratio.set_xlabel("Frequency (1/deg)")
+        if native:
+            ax_ratio.set_xlabel("Wavelength (km)")
+            # large scales on the left, small scales on the right (as for the frequency axis)
+            ax_spec.invert_xaxis()
+            ax_ratio.invert_xaxis()
+        else:
+            ax_ratio.set_xlabel("Frequency (1/deg)")
         ax_ratio.set_ylim(0, 2)
         ax_ratio.grid(True, which="both", ls="--", alpha=0.4)
 

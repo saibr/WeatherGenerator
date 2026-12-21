@@ -1,0 +1,246 @@
+# SCORES ONLY for eval_cerra_ft_autoencoding.yml: same runs, channels, metrics and paths, but no
+# 'plotting' blocks and no summary/ratio plots. It only computes RMSE + PSD and caches
+# them in <results>/<run>/evaluation/*.json. Make the plots afterwards with the *_merge.yml
+# config (add the extra 4-ep runs below to it to see them in the plots).
+# Extra runs (only here): islumf1b and lnu5iy5q at chkpt00000 = 4 mini-epochs (3 + 1),
+# with a restarted learning-rate schedule.
+#
+# Evaluation of the cerra_finetune runs: reconstruction (forecast engine bypassed, target = input window).
+# Inference runs made with config/inference/inference_cerra_ft_reconstruction.yml in the weatherai checkout:
+#   60 samples from 2023-10-01 00 UTC (6h windows), only the CERRA stream written.
+# Labels: <start checkpoint> · <fine-tuned for> · <CERRA role> · <trained part> · <loss>
+#   start checkpoint: sdnbfpve (8-step forecaster) or rrvj7vjv (2-step forecaster)
+#   AE = fine-tuned for autoencoding, FE = fine-tuned for forecasting (2 x 6h)
+#   CERRA tgt = target only, CERRA in+tgt = input and target
+#   dec = CERRA decoder, emb+dec = CERRA input embedding + decoder,
+#   enc+dec = encoder + decoder, all = encoder + forecast engine + decoders
+# Dark/light colour of a pair = same experiment from the two start checkpoints.
+# Each key is the INFERENCE run id; the training run id is in the comment above it.
+#
+# Run from THIS checkout (the 2-D DCT PSD only exists here). The inference runs live in the
+# weatherai shared folders, so model_base_dir/results_base_dir are set per run.
+# WFCL 10si-only runs are evaluated on 10si only (their other channels were never trained).
+
+global_plotting_options:
+ regions: ["cerra"]
+ image_format : "png"
+ dpi_val : 500
+ fps: 2
+
+evaluation:
+  metrics  :
+    - rmse
+    - psd:
+        psd_method: "dct"              # 2-D DCT on CERRA's own grid, no regridding (as bris)
+        psd_native_shape: [1069, 1069] # full CERRA grid (these runs use no trim_edge)
+        psd_grid_spacing_km: 5.5       # or psd_proj4_str to derive it from the coordinates
+        # options that deviate from bris (defaults shown):
+        # psd_bin_edges: "bris"        # "rings": bins one mode step wide, robust to rounding
+        # psd_remove_mean: false
+        # psd_bins_to_nyquist: false
+        # psd_bin_stat: "mean"         # "sum": energy spectrum, adds up to the variance
+  regions: ["cerra"]
+  summary_plots : false
+  ratio_plots : false
+  heat_maps : false
+  summary_dir: "/e/project1/weatherai/ibrahimi1/WeatherGenerator/plots/KNMI/eval_cerra_ft_autoencoding"
+  plot_ensemble: false #supported: false, "std", "minmax", "members"
+  plot_score_maps: false #plot scores on a 2D maps. it slows down score computation
+  print_summary: false #print out score values on screen. it can be verbose
+  log_scale: false
+  add_grid: false
+  score_cards: false
+  bar_plots: false
+  num_processes: "auto"  #options: int, "auto", 0 means no parallelism (default)
+
+default_streams:
+  CERRA:
+    channels: ['2t', '10si', 'msl', 'r_850', 't_850', 'u_850', 'v_850', 'z_850']
+    evaluation:
+      forecast_step: "all"
+      sample: "all"
+      ensemble: "all"
+
+run_ids :
+      # training run yzjuubn8
+      yjr2w5hy:
+          label: "sdnbfpve · AE · CERRA tgt · dec · MSE"
+          color: "#1f77b4"
+          rank: "all"
+          model_base_dir: "/e/scratch/weatherai/shared_work/models"
+          results_base_dir: "/e/scratch/weatherai/shared_work/results/yjr2w5hy"
+      # training run tell7qvq
+      wixzz7gj:
+          label: "rrvj7vjv · AE · CERRA tgt · dec · MSE"
+          color: "#aec7e8"
+          rank: "all"
+          model_base_dir: "/e/scratch/weatherai/shared_work/models"
+          results_base_dir: "/e/scratch/weatherai/shared_work/results/wixzz7gj"
+      # training run yctp4xry
+      rncze5q9:
+          label: "sdnbfpve · AE · CERRA in+tgt · emb+dec · MSE"
+          color: "#ff7f0e"
+          rank: "all"
+          model_base_dir: "/e/scratch/weatherai/shared_work/models"
+          results_base_dir: "/e/scratch/weatherai/shared_work/results/rncze5q9"
+      # training run fllttk8e
+      v3mzz9lm:
+          label: "rrvj7vjv · AE · CERRA in+tgt · emb+dec · MSE"
+          color: "#ffbb78"
+          rank: "all"
+          model_base_dir: "/e/scratch/weatherai/shared_work/models"
+          results_base_dir: "/e/scratch/weatherai/shared_work/results/v3mzz9lm"
+      # training run t820l1il
+      fyv4hwfl:
+          label: "sdnbfpve · AE · CERRA in+tgt · enc+dec · MSE"
+          color: "#2ca02c"
+          rank: "all"
+          model_base_dir: "/e/scratch/weatherai/shared_work/models"
+          results_base_dir: "/e/scratch/weatherai/shared_work/results/fyv4hwfl"
+      # training run e7bmedwj
+      no0m93kz:
+          label: "rrvj7vjv · AE · CERRA in+tgt · enc+dec · MSE"
+          color: "#98df8a"
+          rank: "all"
+          model_base_dir: "/e/scratch/weatherai/shared_work/models"
+          results_base_dir: "/e/scratch/weatherai/shared_work/results/no0m93kz"
+      # training run islumf1b
+      ch3dgi1m:
+          label: "sdnbfpve · AE · CERRA in+tgt · enc+dec · MSE, no ERA5 loss (7 ep)"
+          color: "#9467bd"
+          rank: "all"
+          model_base_dir: "/e/scratch/weatherai/shared_work/models"
+          results_base_dir: "/e/scratch/weatherai/shared_work/results/ch3dgi1m"
+      # training run t632vne4
+      dba5hysr:
+          label: "sdnbfpve · AE · CERRA tgt · dec · WFCL 10si"
+          color: "#d62728"
+          rank: "all"
+          model_base_dir: "/e/scratch/weatherai/shared_work/models"
+          results_base_dir: "/e/scratch/weatherai/shared_work/results/dba5hysr"
+          streams:
+            CERRA:
+              channels: ['10si']
+              evaluation:
+                forecast_step: "all"
+                sample: "all"
+                ensemble: "all"
+      # training run rxcvopc4
+      w6vyade4:
+          label: "rrvj7vjv · AE · CERRA tgt · dec · WFCL 10si"
+          color: "#ff9896"
+          rank: "all"
+          model_base_dir: "/e/scratch/weatherai/shared_work/models"
+          results_base_dir: "/e/scratch/weatherai/shared_work/results/w6vyade4"
+          streams:
+            CERRA:
+              channels: ['10si']
+              evaluation:
+                forecast_step: "all"
+                sample: "all"
+                ensemble: "all"
+      # training run ud1oqc1v
+      vaw0ge4t:
+          label: "sdnbfpve · FE · CERRA tgt · dec · MSE"
+          color: "#8c564b"
+          rank: "all"
+          model_base_dir: "/e/scratch/weatherai/shared_work/models"
+          results_base_dir: "/e/scratch/weatherai/shared_work/results/vaw0ge4t"
+      # training run ies432g4
+      tmevmp9c:
+          label: "rrvj7vjv · FE · CERRA tgt · dec · MSE"
+          color: "#c49c94"
+          rank: "all"
+          model_base_dir: "/e/scratch/weatherai/shared_work/models"
+          results_base_dir: "/e/scratch/weatherai/shared_work/results/tmevmp9c"
+      # training run zxuckhg5
+      slvehxut:
+          label: "sdnbfpve · FE · CERRA tgt · enc+dec · MSE"
+          color: "#bcbd22"
+          rank: "all"
+          model_base_dir: "/e/scratch/weatherai/shared_work/models"
+          results_base_dir: "/e/scratch/weatherai/shared_work/results/slvehxut"
+      # training run lnes843t
+      g4qanx8l:
+          label: "rrvj7vjv · FE · CERRA tgt · enc+dec · MSE"
+          color: "#dbdb8d"
+          rank: "all"
+          model_base_dir: "/e/scratch/weatherai/shared_work/models"
+          results_base_dir: "/e/scratch/weatherai/shared_work/results/g4qanx8l"
+      # training run s526cjip
+      qd2pcrq4:
+          label: "sdnbfpve · FE · CERRA tgt · all · MSE"
+          color: "#17becf"
+          rank: "all"
+          model_base_dir: "/e/scratch/weatherai/shared_work/models"
+          results_base_dir: "/e/scratch/weatherai/shared_work/results/qd2pcrq4"
+      # training run y4s0aqxk
+      bwwtotzn:
+          label: "rrvj7vjv · FE · CERRA tgt · all · MSE"
+          color: "#9edae5"
+          rank: "all"
+          model_base_dir: "/e/scratch/weatherai/shared_work/models"
+          results_base_dir: "/e/scratch/weatherai/shared_work/results/bwwtotzn"
+      # training run xuxpgfab
+      q03gtke5:
+          label: "sdnbfpve · FE · CERRA tgt · dec · WFCL 10si"
+          color: "#e377c2"
+          rank: "all"
+          model_base_dir: "/e/scratch/weatherai/shared_work/models"
+          results_base_dir: "/e/scratch/weatherai/shared_work/results/q03gtke5"
+          streams:
+            CERRA:
+              channels: ['10si']
+              evaluation:
+                forecast_step: "all"
+                sample: "all"
+                ensemble: "all"
+      # training run wcu6pfnz
+      yi8d1hvq:
+          label: "rrvj7vjv · FE · CERRA tgt · dec · WFCL 10si"
+          color: "#f7b6d2"
+          rank: "all"
+          model_base_dir: "/e/scratch/weatherai/shared_work/models"
+          results_base_dir: "/e/scratch/weatherai/shared_work/results/yi8d1hvq"
+          streams:
+            CERRA:
+              channels: ['10si']
+              evaluation:
+                forecast_step: "all"
+                sample: "all"
+                ensemble: "all"
+      # training run lnu5iy5q
+      egz39gqy:
+          label: "sdnbfpve · FE · CERRA tgt · dec · WFCL 8 vars (7 ep)"
+          color: "#7f7f7f"
+          rank: "all"
+          model_base_dir: "/e/scratch/weatherai/shared_work/models"
+          results_base_dir: "/e/scratch/weatherai/shared_work/results/egz39gqy"
+      # training run fwk7bsfd
+      dxggdal9:
+          label: "rrvj7vjv · FE · CERRA tgt · dec · WFCL 8 vars"
+          color: "#c7c7c7"
+          rank: "all"
+          model_base_dir: "/e/scratch/weatherai/shared_work/models"
+          results_base_dir: "/e/scratch/weatherai/shared_work/results/dxggdal9"
+      # sqnptdnd: parent rrvj7vjv→e7bmedwj; no autoencoding inference run planned
+#      TODO_sqnptdnd:
+#          label: "rrvj7vjv→e7bmedwj · FE · CERRA tgt · all · MSE"
+#          color: "#000000"
+#          rank: "all"
+#          model_base_dir: "/e/scratch/weatherai/shared_work/models"
+#          results_base_dir: "/e/scratch/weatherai/shared_work/results/TODO_sqnptdnd"
+      # training run islumf1b
+      viiuuyu2:
+          label: "sdnbfpve · AE · CERRA in+tgt · enc+dec · MSE, no ERA5 loss (4 ep, LR restart)"
+          color: "#c5b0d5"
+          rank: "all"
+          model_base_dir: "/e/scratch/weatherai/shared_work/models"
+          results_base_dir: "/e/scratch/weatherai/shared_work/results/viiuuyu2"
+      # training run lnu5iy5q
+      bzi80o8t:
+          label: "sdnbfpve · FE · CERRA tgt · dec · WFCL 8 vars (4 ep, LR restart)"
+          color: "#525252"
+          rank: "all"
+          model_base_dir: "/e/scratch/weatherai/shared_work/models"
+          results_base_dir: "/e/scratch/weatherai/shared_work/results/bzi80o8t"

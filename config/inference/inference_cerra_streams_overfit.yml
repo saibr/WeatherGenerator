@@ -1,0 +1,13 @@
+# Overfit test (step 2): evaluate on exactly the week the model was trained on
+# (config_autoencoding_cerra_overfit.yml trains on 2022-10-01 .. 2022-10-08).
+test_config:
+  start_date: 2022-10-01T00:00
+  end_date: 2022-10-08T00:00
+  output:
+    num_samples: 48
+  samples_per_mini_epoch: 48
+  # autoencoding: target = source window (same as training of config_autoencoding_cerra.yml)
+  forecast:
+    time_step: 00:00:00
+    offset: 0
+    num_steps: 0

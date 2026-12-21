@@ -489,6 +489,12 @@ class ZarrIO:
 
     @functools.cached_property
     def forecast_offset(self) -> int:
+        # Chunked forecast inference (test_config.forecast.chunk_size) writes only the forecast
+        # steps with targets (1, 2, ...) and no empty fstep-0 slot. No fstep 0 => offset 1.
+        _, example_sample = next(self.data_root.groups())
+        _, example_stream = next(example_sample.groups())
+        if "0" not in set(example_stream.group_keys()):
+            return 1
         fstep0_datasets = self._get_datasets(self.example_key)
         return ItemKey._infer_forecast_offset(fstep0_datasets)
 
@@ -525,8 +531,8 @@ class ZarrIO:
 
         all_steps = sorted(list(example_stream.group_keys()))
 
-        if self.forecast_offset == 1:
-            return all_steps[1:]  # exclude fstep with no targets/preds
+        if self.forecast_offset == 1 and all_steps and all_steps[0] == "0":
+            return all_steps[1:]  # exclude fstep with no targets/preds (absent in chunked output)
         else:
             return all_steps
 

@@ -117,9 +117,11 @@ class EncoderModule(torch.nn.Module):
         # global assimilation engine
         self.ae_global_engine = GlobalAssimilationEngine(cf, self.num_healpix_cells)
 
-    def forward(self, model_params, batch):
+    def forward(self, model_params, batch, active_token_idxs=None):
         """
         Encoder forward
+
+        active_token_idxs: optional token indices for the global engine (latent_active_cells_only)
         """
 
         stream_cell_tokens = checkpoint(
@@ -134,6 +136,7 @@ class EncoderModule(torch.nn.Module):
             self.ae_global_engine,
             tokens_global,
             coords=model_params.rope_coords,
+            active_token_idxs=active_token_idxs,
             use_reentrant=False,
         )
 
@@ -228,19 +231,19 @@ class EncoderModule(torch.nn.Module):
 
         zero_pad = torch.zeros(1, device=tokens_global_unmasked.device, dtype=torch.int32)
 
-        # permute to use ae_local_num_queries as the batchsize and no_of_tokens
-        # as seq len for flash attention
-        tokens_global_unmasked = torch.permute(tokens_global_unmasked, [1, 0, 2])
-
+        # (num_unmasked_cells, num_queries, dim) -> one token per cell and query, cell-major
+        num_queries = tokens_global_unmasked.shape[1]
         cell_lens_unflattened = torch.sum(tokens_lens, 2)
         cell_mask = cell_lens_unflattened.to(torch.bool)
         batch_lens = cell_mask.sum(dim=-1).flatten()
         expected_len = batch_lens.sum().item()
-        actual_len = tokens_global_unmasked.shape[1]
+        actual_len = tokens_global_unmasked.shape[0]
         assert expected_len == actual_len, (
             f"Shape mismatch: expected {expected_len}, got {actual_len}"
         )
-        tokens_global_unmasked = torch.split(tokens_global_unmasked.squeeze(0), list(batch_lens))
+        tokens_global_unmasked = tokens_global_unmasked.flatten(0, 1)
+        batch_lens = batch_lens * num_queries
+        tokens_global_unmasked = torch.split(tokens_global_unmasked, list(batch_lens))
         tokens_global_unmasked = torch.cat(
             [
                 t
@@ -252,19 +255,19 @@ class EncoderModule(torch.nn.Module):
 
         # Build packed coords matching the interleaved token order
         if rope_cell_coords is not None:
-            num_extra = self.num_class_tokens + self.num_register_tokens
+            num_extra = (self.num_class_tokens + self.num_register_tokens) * num_queries
             zero_coords = torch.zeros(
                 num_extra, 2, device=rope_cell_coords.device, dtype=rope_cell_coords.dtype
             )
             packed_coords = []
             for mask_b in cell_mask.flatten(0, 1):
                 packed_coords.append(zero_coords)
-                packed_coords.append(rope_cell_coords[mask_b])
+                packed_coords.append(rope_cell_coords[mask_b].repeat_interleave(num_queries, 0))
             packed_coords = torch.cat(packed_coords, dim=0)
         else:
             packed_coords = None
 
-        batch_lens = batch_lens + (self.num_class_tokens + self.num_register_tokens)
+        batch_lens = batch_lens + (self.num_class_tokens + self.num_register_tokens) * num_queries
         batch_lens_patched = torch.cat([zero_pad, batch_lens], dim=0)
         tokens_global_unmasked = self.ae_aggregation_engine(
             tokens_global_unmasked, batch_lens_patched, use_reentrant=False, coords=packed_coords
@@ -320,11 +323,9 @@ class EncoderModule(torch.nn.Module):
 
         # final processing
 
-        tokens_global = (
-            torch.permute(tokens_global, [1, 0, 2])
-            .squeeze()
-            .reshape(rs, self.num_healpix_cells, -1)
-        )
+        # (rs * num_cells, num_queries, dim) -> (rs, num_cells * num_queries, dim), cell-major
+        num_queries = self.q_cells.shape[-2]
+        tokens_global = tokens_global.reshape(rs, self.num_healpix_cells * num_queries, -1)
         # TODO, TODO, TODO: do we need this
         tokens_global = torch.cat([tokens_global_register_class, tokens_global], dim=1)
 
@@ -340,6 +341,7 @@ class EncoderModule(torch.nn.Module):
         )
         cell_lens_r = cell_lens.unsqueeze(0).reshape(rs, self.num_healpix_cells)
         mask = torch.cat([mask_reg_class_tokens, cell_lens_r.to(torch.bool)], dim=1)
+        mask = mask.repeat_interleave(num_queries, dim=1)
 
         # fill empty tensor using mask for positions of unmasked tokens
         tokens_global[mask] = tokens_global_unmasked.to(tokens_global.dtype)

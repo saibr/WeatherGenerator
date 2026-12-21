@@ -1,0 +1,10 @@
+test_config:
+  start_date: 2022-10-01T00:00
+  output:
+    num_samples: 60
+  samples_per_mini_epoch: 60
+  # autoencoding: target = source window (same as training of config_autoencoding_cerra.yml)
+  forecast:
+    time_step: 00:00:00
+    offset: 0
+    num_steps: 0

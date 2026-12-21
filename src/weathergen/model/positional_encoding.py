@@ -171,5 +171,7 @@ def rotary_embedding_2d(coords, dim, base=10000.0):
 def rotary_pos_emb_2d(q, k, coords, base=10000.0, unsqueeze_dim=1):
     """Convenience wrapper that builds 2D RoPE embeddings and applies them to q/k."""
 
-    cos, sin = rotary_embedding_2d(coords, q.shape[-1], base=base)
+    # angles in float32: in bf16, coords near |lon| ~ pi * rope_2D_coord_scale are quantized to
+    # steps comparable to the cell spacing; cos/sin are cast to q's dtype in apply_rotary_pos_emb
+    cos, sin = rotary_embedding_2d(coords.float(), q.shape[-1], base=base)
     return apply_rotary_pos_emb(q, k, cos, sin, unsqueeze_dim=unsqueeze_dim)

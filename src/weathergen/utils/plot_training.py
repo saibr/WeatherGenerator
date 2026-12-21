@@ -432,6 +432,8 @@ def plot_loss_per_stream(
                 for mode in modes:
                     legend_strs += [[]]
                     linestyle = "-" if mode == "train" else ("--x" if len(modes) > 1 else "-x")
+                    # raw (non-EMA) validation is drawn dotted next to the EMA validation
+                    linestyle = ":o" if mode == "val_raw" else linestyle
                     linestyle = ":" if "stddev" in err else linestyle
                     alpha = 1.0
                     if "train" in modes and "val" in modes:
@@ -1001,6 +1003,28 @@ def plot_train(args=None):
         legend_max_label_len=args.legend_max_label_len,
         plot_dir=out_dir,
     )
+
+    # compare EMA (val) with raw (non-EMA) validation for runs with validate_with_ema
+    if any(not run_data.by_mode("val_raw").is_empty() for run_data in runs_data):
+        plot_loss_per_stream(
+            ["val", "val_raw"],
+            runs_ids,
+            runs_data,
+            runs_active,
+            streams,
+            errs=args.metrics,
+            channels=args.channels,
+            forecast_steps=args.forecast_steps,
+            x_type=args.x_type,
+            x_scale_log=x_scale_log,
+            x_lim=args.per_stream_x_lim,
+            y_lim=args.per_stream_y_lim,
+            legend_outside=args.legend_outside,
+            legend_font_size=args.legend_font_size,
+            legend_num_columns=args.legend_num_columns,
+            legend_max_label_len=args.legend_max_label_len,
+            plot_dir=out_dir,
+        )
 
     # plot all cols for all run_ids
     if args.with_losses_per_run:
